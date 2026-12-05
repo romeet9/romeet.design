@@ -28,9 +28,12 @@ const ASPECT_IMG = 1447 / 2048 // the boards' height / width
 const ZTOP = T / 2 - BOARD - 0.0012 // first leaf, lying on the stack
 const ZLOW = -T / 2 + BOARD + 0.0012 // first leaf once turned, lying on the back board
 const STEP = 0.0016
+const PAD = 0.003 // the "square": how far the boards overhang the pages (3 mm all round, like a real case binding; the leaf keeps the boards' proportions)
+const BOW = 0.0025 // a page is bowed up away from the gutter, as paper is in a binding
 const ROWS = 6 // rows per leaf (soft top / bottom fall-off)
 const SEG = 32 // columns per leaf (the gutter shading and the curl need them fine near the spine)
 const PAPER_K = 0.24 // brightness of the boards (unlit; the hall's exposure multiplies it)
+const clamp = (v, a, b) => Math.min(b, Math.max(a, v))
 const clamp01 = (v) => Math.min(1, Math.max(0, v))
 const ss = (a, b, v) => { const t = clamp01((v - a) / (b - a)); return t * t * (3 - 2 * t) }
 const lerp = (a, b, t) => a + (b - a) * t
@@ -49,10 +52,38 @@ function edgeTexture() {
   })
 }
 
+// vertex colours: a soft shadow in the gutter and a slight fall-off toward the fore-edge. `d` maps a vertex x to its distance from the spine.
+const shadePage = (g, d) => {
+  const pos = g.attributes.position
+  const col = new Float32Array(pos.count * 3)
+  for (let i = 0; i < pos.count; i++) {
+    const x = d(pos.getX(i))
+    const yy = Math.abs(pos.getY(i)) / (g.parameters.height / 2)
+    const k = 1 - 0.42 * Math.exp(-x / 0.016) - 0.1 * Math.pow(x / (W - PAD), 3) - 0.07 * Math.pow(yy, 4)
+    col[i * 3] = col[i * 3 + 1] = col[i * 3 + 2] = Math.max(0.5, k)
+  }
+  g.userData.base = col.slice()
+  g.setAttribute('color', new THREE.BufferAttribute(col, 3))
+}
+
+
+// the endpaper pasted on the inside of a board: it is what shows as the 3 mm "square" round a page (cloth-coloured, shaded into the gutter)
+function Endpaper({ mat, flip, z }) {
+  const w = W - 0.002, h = H - 0.002
+  return (
+    <mesh position={[W / 2, 0, z]} rotation={[0, flip ? Math.PI : 0, 0]} material={mat}>
+      <planeGeometry ref={(g) => { if (g && !g.attributes.color) shadePage(g, (x) => (flip ? w / 2 - x : x + w / 2)) }} args={[w, h, SEG, ROWS]} />
+    </mesh>
+  )
+}
+
 export default function OpenBook({ m, x0 = 0, y0, z0 }) {
   const root = useRef()
   const cover = useRef()
   const leaf = useRef([])
+  // the physics of each turning leaf: a damped spring follows the scroll (angle f, speed v), it hits the pages with an impact that
+  // makes the free edge flutter, and the curl comes from gravity (sag), air drag (lag while it moves) and that flutter
+  const phys = useRef(Array.from({ length: LEAVES }, () => ({ f: 0, v: 0, amp: 0, ph: 0 })))
   const glyph = useBladeGlyph(0.1)
   const tmp = useMemo(() => ({ cp: new THREE.Vector3(), a: new THREE.Vector3(), b: new THREE.Vector3(), n: new THREE.Vector3(), q0: new THREE.Quaternion(), q1: new THREE.Quaternion(), e: new THREE.Euler() }), [])
 
@@ -77,8 +108,10 @@ export default function OpenBook({ m, x0 = 0, y0, z0 }) {
     const edge = edgeTexture()
     // gold leaf for the cover: the hall's own gilt is a pure metal, which reflects nothing here (the environment is almost black)
     // and so reads as brown paint; this one keeps some metal glint and a faint warm self-light so it stays gold at any angle
+    const endpaper = new THREE.MeshBasicMaterial({ color: new THREE.Color(0.075, 0.028, 0.02), vertexColors: true })
     const gold = new THREE.MeshStandardMaterial({ color: '#dcaf55', metalness: 0.8, roughness: 0.28, emissive: '#6e4812', emissiveIntensity: 0.28 })
     return {
+      endpaper,
       gold,
       edge: new THREE.MeshStandardMaterial({ map: edge, roughness: 0.88, color: '#efe3c6' }),
       lining: paper(pages[0].tex),
@@ -89,34 +122,20 @@ export default function OpenBook({ m, x0 = 0, y0, z0 }) {
 
   const block = useMemo(() => {
     // slightly irregular page block (hand-bound pages never line up perfectly): the fore-edge and the head / tail wander by 1-2 mm
-    const th = ZTOP - STEP * (LEAVES - 1) - 0.001 - (-T / 2 + BOARD) // block top just under the leaf stack
-    const g = new THREE.BoxGeometry(W - 0.012, H - 0.01, th, 12, 10, 3)
+    const th = ZTOP - STEP * (LEAVES - 1) - 0.0012 - (-T / 2 + BOARD) // block top just under the leaf stack
+    const g = new THREE.BoxGeometry(W - PAD - 0.004, H - 2 * PAD - 0.004, th, 12, 10, 3)
     const pos = g.attributes.position
     const r = rng(12)
     for (let i = 0; i < pos.count; i++) {
       const x = pos.getX(i), y = pos.getY(i)
-      if (Math.abs(x) > (W - 0.012) / 2 - 0.01) pos.setX(i, x + (r() - 0.5) * 0.0025)
-      if (Math.abs(y) > (H - 0.01) / 2 - 0.01) pos.setY(i, y + (r() - 0.5) * 0.0025)
+      if (Math.abs(x) > (W - PAD - 0.004) / 2 - 0.01) pos.setX(i, x + (r() - 0.5) * 0.0025)
+      if (Math.abs(y) > (H - 2 * PAD - 0.004) / 2 - 0.01) pos.setY(i, y + (r() - 0.5) * 0.0025)
     }
     return { g, z: -T / 2 + BOARD + th / 2 }
   }, [])
 
-  // vertex colours: a soft shadow in the gutter and a slight fall-off toward the fore-edge. `d` maps a vertex x to its distance from the spine.
-  const shadePage = (g, d) => {
-    const pos = g.attributes.position
-    const col = new Float32Array(pos.count * 3)
-    for (let i = 0; i < pos.count; i++) {
-      const x = d(pos.getX(i))
-      const yy = Math.abs(pos.getY(i)) / (g.parameters.height / 2)
-      const k = 1 - 0.42 * Math.exp(-x / 0.016) - 0.1 * Math.pow(x / (W - 0.008), 3) - 0.07 * Math.pow(yy, 4)
-      col[i * 3] = col[i * 3 + 1] = col[i * 3 + 2] = Math.max(0.5, k)
-    }
-    g.userData.base = col.slice()
-    g.setAttribute('color', new THREE.BufferAttribute(col, 3))
-  }
-
   const leafGeo = useMemo(() => {
-    const Wl = W - 0.008, Hl = Wl * ASPECT_IMG
+    const Wl = W - PAD, Hl = Wl * ASPECT_IMG
     return Array.from({ length: LEAVES }, () => {
       const mk = (flip) => {
         const g = new THREE.PlaneGeometry(Wl, Hl, SEG, ROWS)
@@ -131,24 +150,24 @@ export default function OpenBook({ m, x0 = 0, y0, z0 }) {
   }, [])
 
   // a leaf turning about the spine: it rises, curls and lies down on the other side
-  const bendLeaf = (geo, Wl, f) => {
+  const bendLeaf = (geo, Wl, f, curl) => {
     const p = geo.attributes.position
     const colA = geo.attributes.color
     const base = geo.userData.base
     const side = geo.userData.side
     const n = SEG
     const beta = Math.PI * f
-    const curl = 0.9 * Math.sin(beta)
+    const bow = BOW * (1 - 0.8 * Math.sin(beta)) // the bow fades while the leaf is in the air
     let x = 0, z = 0
     for (let j = 0; j <= n; j++) {
-      const bj = beta - curl * (Math.min(j + 1, n) / n) // tangent angle of this column (the next segment's for the first)
-      if (j > 0) { const bq = beta - curl * (j / n); x += (Wl / n) * Math.cos(bq); z += (Wl / n) * Math.sin(bq) }
+      const bj = clamp(beta - curl * (Math.min(j + 1, n) / n), 0, Math.PI) // tangent angle of this column (the next segment's for the first)
+      if (j > 0) { const bq = clamp(beta - curl * (j / n), 0, Math.PI); x += (Wl / n) * Math.cos(bq); z += (Wl / n) * Math.sin(bq) }
       // a soft key light from above-left: the page's normal against it, so a turning leaf shades as it curls
       const d = side * (-Math.sin(bj) * LIGHT.x + Math.cos(bj) * LIGHT.y)
       const sh = 0.5 + 0.5 * clamp01((d + 0.1) / 0.9)
       for (let row = 0; row <= ROWS; row++) {
         const idx = j + row * (n + 1)
-        p.setX(idx, x); p.setZ(idx, z)
+        p.setX(idx, x); p.setZ(idx, z + bow * (1 - Math.exp(-(j / n) * Wl / 0.05)))
         const v = base[idx * 3] * sh
         colA.setXYZ(idx, v, v, v)
       }
@@ -158,7 +177,7 @@ export default function OpenBook({ m, x0 = 0, y0, z0 }) {
     geo.computeBoundingSphere()
   }
 
-  useFrame(({ camera, clock }) => {
+  useFrame(({ camera, clock }, delta) => {
     const g = root.current
     if (!g) return
     const dev = window.__bookC
@@ -199,12 +218,32 @@ export default function OpenBook({ m, x0 = 0, y0, z0 }) {
 
     // ---- the leaves ----
     const u = clamp01((t - 0.5) / 0.38) * TURN // the one leaf turns after the first spread has been read
+    const dt = Math.min(delta || 1 / 60, 1 / 20)
     for (let k = 0; k < LEAVES; k++) {
-      const f = k < TURN ? ss(0, 0.55, clamp01(u - k)) : 0 // turns in the first half of its slot; leaf 1 stays
       const lf = leaf.current[k]
       if (!lf) continue
-      bendLeaf(leafGeo[k].f, leafGeo[k].Wl, f)
-      bendLeaf(leafGeo[k].b, leafGeo[k].Wl, f)
+      const ps = phys.current[k]
+      const target = k < TURN ? ss(0, 0.55, clamp01(u - k)) : 0 // the scroll's wish; leaf 1 stays
+      // damped spring (natural frequency 12 rad/s, damping ratio 0.7), three sub-steps; hard stops at the two pages it lies on
+      for (let i = 0; i < 3; i++) {
+        const h = dt / 3
+        ps.v += (144 * (target - ps.f) - 16.8 * ps.v) * h
+        ps.f += ps.v * h
+        if (ps.f >= 1 || ps.f <= 0) {
+          if (Math.abs(ps.v) > 0.25) ps.amp = Math.min(0.45, Math.abs(ps.v) * 0.1) // impact: the free edge flutters
+          ps.f = clamp01(ps.f)
+          ps.v = 0
+        }
+      }
+      ps.ph += dt * 30
+      ps.amp *= Math.exp(-7 * dt)
+      const f = ps.f
+      const beta = Math.PI * f
+      const sag = Math.sin(beta) * (0.22 + 0.9 * Math.cos(beta)) // paper's own curl + gravity: the free end hangs toward the nearer page
+      const lag = clamp(0.08 * ps.v * Math.PI, -0.7, 0.7) // air drag: the free edge trails the spine while it moves
+      const curl = sag + lag + ps.amp * Math.cos(ps.ph) * (f > 0.5 ? 1 : -1)
+      bendLeaf(leafGeo[k].f, leafGeo[k].Wl, f, curl)
+      bendLeaf(leafGeo[k].b, leafGeo[k].Wl, f, curl)
       lf.position.z = lerp(ZTOP - k * STEP, ZLOW + k * STEP, f) + Math.sin(Math.PI * f) * 0.012
     }
 
@@ -223,6 +262,7 @@ export default function OpenBook({ m, x0 = 0, y0, z0 }) {
       <group position={[-W / 2, 0, 0]} rotation={[-Math.PI / 2, 0, 0]}>
         {/* back board, rounded spine with gilt bands, page block */}
         <RoundedBox args={[W, H, BOARD]} radius={0.003} smoothness={2} position={[W / 2, 0, -T / 2 + BOARD / 2]} material={m.leather} castShadow receiveShadow />
+        <Endpaper mat={mats.endpaper} z={-T / 2 + BOARD + 0.0004} />
         <mesh position={[0.004, 0, 0]} scale={[0.6, 1, 1]} material={m.leather} castShadow>
           <cylinderGeometry args={[T / 2, T / 2, H, 24, 1, false, Math.PI, Math.PI]} />
         </mesh>
@@ -238,8 +278,9 @@ export default function OpenBook({ m, x0 = 0, y0, z0 }) {
         {/* the front board hinges on the spine; its inside carries page 0 */}
         <group ref={cover} position={[0, 0, T / 2 - BOARD / 2]}>
           <RoundedBox args={[W, H, BOARD]} radius={0.003} smoothness={2} position={[W / 2, 0, 0]} material={m.leather} castShadow receiveShadow />
-          <mesh position={[W / 2, 0, -BOARD / 2 - 0.0005]} rotation={[0, Math.PI, 0]} material={mats.lining}>
-            <planeGeometry ref={(g) => { if (g && !g.attributes.color) shadePage(g, (x) => (W - 0.008) / 2 - x) }} args={[W - 0.008, (W - 0.008) * ASPECT_IMG, SEG, ROWS]} />
+          <Endpaper mat={mats.endpaper} flip z={-BOARD / 2 - 0.0003} />
+          <mesh position={[W / 2, 0, -BOARD / 2 - 0.0008]} rotation={[0, Math.PI, 0]} material={mats.lining}>
+            <planeGeometry ref={(g) => { if (g && !g.attributes.color) shadePage(g, (x) => (W - PAD) / 2 - x) }} args={[W - PAD, (W - PAD) * ASPECT_IMG, SEG, ROWS]} />
           </mesh>
           {/* gold tooling: double border and corner bosses */}
           {[inset, inset + 0.008].map((o, i) => (

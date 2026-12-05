@@ -16,5 +16,5 @@ export const bookLife = (c) => {
   return Math.max(0, 1 - (c - READ_END) / (1 - READ_END))
 }
 export const BOOK_W = 0.34 //      page width (m), also used by the camera to frame the open spread
-export const BOOK_H = (0.34 - 0.008) * (1447 / 2048) + 0.012 //  page height (m): the leaf is exactly the case-study boards' proportions (2048 x 1447)
+export const BOOK_H = (0.34 - 0.003) * (1447 / 2048) + 0.006 //  page height (m): the leaf is exactly the case-study boards' proportions (2048 x 1447)
 export const READ_SCALE = 1.25 //  how much bigger the book is while it is read
