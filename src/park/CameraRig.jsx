@@ -7,7 +7,10 @@ import { HALL, hallToWorld } from './InteriorCinematicV2'
 import { timeline } from './timeline'
 import { HALL_EXPOSURE, STATION_EXPOSURE } from './cinema'
 
+import { bookLife, BOOK_PX, BOOK_W, READ_SCALE } from './bookLife'
+
 const DEG = Math.PI / 180
+let ASPECT = 1.6 // viewport aspect, set every frame (the lens for the open book depends on it)
 
 // ---------- beat boundaries (scroll progress 0..1) ----------
 // The story now opens across the avenue from the Blade bank (no bench, no walk through the park). The outdoor
@@ -46,7 +49,7 @@ const LOOK_START = BEAT.FLASH_OUT_END - 0.025 // the head starts turning around 
 // Minimum real time (s) each beat may take, however fast you scroll: caps the walk at a calm stroll.
 const WALK_SPEED = 7 // m/s peak (fast scrolling glides; the gait fades out above a stroll, see gaitFade)
 const RAMP = 0.12 // fraction of the walk spent accelerating / decelerating
-const MIN_SECONDS = { SUB_WALK: 16, STAIRS: 9, SUB_WHITE: 1.0, SUB_FADE: 1.6, ST_LOOK: 3.5, ST_WALK: 6, SPOT: 3.5, SUB_READ: 0.5, HOLD: 0.3, DOWN: 0.9, CLIMB: 4.5, ENTER: 3.4, WHITE: 1.0, WHITE_FADE: 1.2, LOOK: 10, WALK_IN: 10, HALL: 6.0, REST: 0.4 } // LOOK: the head turning around the hall
+const MIN_SECONDS = { SUB_WALK: 16, STAIRS: 9, SUB_WHITE: 1.0, SUB_FADE: 1.6, ST_LOOK: 3.5, ST_WALK: 6, SPOT: 3.5, SUB_READ: 0.5, HOLD: 0.3, DOWN: 0.9, CLIMB: 4.5, ENTER: 3.4, WHITE: 1.0, WHITE_FADE: 1.2, LOOK: 10, WALK_IN: 10, HALL: 6.0, REST: 28 } // LOOK: the head turning around the hall
 const SCROLL_SMOOTH = 0.5 // s, critically damped glide on the raw scroll position (outdoors, before the bank)
 const SCROLL_SMOOTH_BANK = 0.9 // s, an even softer glide from the bank steps onward
 const SCROLL_SMOOTH_READ = 0.12 // s, reading the case-study wall: the view tracks the scroll almost one to one, no glide of its own
@@ -208,7 +211,8 @@ export function poseAt(p) {
     }
     if (p >= BEAT.SUB_SWAP) return { pose: stationPose(p), focus, bokeh }
     if (p >= BEAT.DOOR_ARRIVE) return { pose: stairsPose(p), focus, bokeh }
-    if (p >= BEAT.HALL_END) return { pose: exitPose(p), focus, bokeh }
+    if (p >= BEAT.BOOK_OPEN_START) return { pose: exitPose(p), focus, bokeh }
+    if (p >= BEAT.HALL_END) return { pose: readPose(p), focus, bokeh }
     // walk in, come to rest before the book
     const t = beatT(p, BEAT.HALL_LOOK_END, BEAT.HALL_END)
     const d = (HALL_START_Z - HALL_REST_Z) * cruise(t)
@@ -226,6 +230,19 @@ export function poseAt(p) {
     }
   }
   return { pose, focus, bokeh }
+}
+
+// Reading the book: the head stays still before it, the lens narrows until the open spread fills the frame
+function readPose(p) {
+  const c = beatT(p, BEAT.HALL_END, BEAT.BOOK_OPEN_START)
+  const k = sstep(0, 0.16, bookLife(c)) // the book turns toward you and the lens narrows
+  const [wx, , wz] = hallToWorld(0, 0, HALL_REST_Z)
+  const dz = HALL_REST_Z - HALL.bookZ
+  const dy = 1.68 - (HALL.bookY + 0.05)
+  const tanHalf = (2 * BOOK_W * READ_SCALE) / (0.9 * 2 * Math.hypot(dz, dy) * ASPECT) // the open spread fills ~90 % of the width
+  const fovRead = Math.min(62, Math.max(22, (2 * Math.atan(tanHalf)) / DEG))
+  const base = ASPECT < 0.9 ? 55 * 1.35 : 55
+  return { x: wx, y: 1.68, z: wz, yaw: -90, pitch: lerp(restPitch, -Math.atan2(dy, dz) / DEG, k), roll: 0, fov: lerp(base, fovRead, k), exactFov: true }
 }
 
 // Leaving the book: swing round the plinth, then straight down the hall to the subway door, the head turning to it
@@ -360,7 +377,7 @@ function fxAt(p) {
   timeline.station = p >= BEAT.SUB_SWAP
   timeline.subDoor = clamp01((p - BEAT.SUB_DOOR_START) / (BEAT.SUB_DOOR_END - BEAT.SUB_DOOR_START))
   timeline.spot = sstep(BEAT.ST_WALK_END + 0.004, BEAT.SPOT_END, p)
-  timeline.bookOpen = 0 // hook for BEAT.BOOK_OPEN_START (next chapter)
+  timeline.bookC = beatT(p, BEAT.HALL_END, BEAT.BOOK_OPEN_START) // the book chapter 0..1 (OpenBook.jsx)
   // Eye adaptation, a pure function of progress (so scrubbing back and forth is exact). Daylight is 1.
   // The pupil closes a little as the blazing doorway fills the view, then the light swamps it (white-out,
   // with bloom swelling); in the hall the dark-adapted eye opens up slowly over the first part of the walk.
@@ -412,7 +429,7 @@ const POST = [
   [BEAT.WHITE_END, 150], //                                                         hold on white
   [BEAT.HALL_LOOK_END, 800], //                                                     fade in + look around the hall
   [BEAT.HALL_END, Math.round((HALL_START_Z - HALL_REST_Z) * PX_PER_M * WALK_K)], // walk to the book (~12.9 m)
-  [1, 120], //                                                                          rest at the book
+  [1, BOOK_PX], //                                                                       the book opens and the case study is read (bookLife.js)
   [BEAT.DOOR_ARRIVE, Math.round((HALL_REST_Z - DOOR_LZ) * PX_PER_M * WALK_K * 0.5)], //  round the plinth, down the hall to the door: few scrolls, slow stroll (SUB_WALK s minimum)
   [BEAT.SUB_SWAP, Math.round(STAIR_LEN * PX_PER_M * WALK_K)], //                         down the stairs, turn right
   [BEAT.SUB_WHITE_END, 150], //                                                          hold on white
@@ -502,8 +519,9 @@ export default function CameraRig({ dof }) {
     fxAt(s.p)
 
     // portrait: wider lens
-    const portrait = size.width / size.height < 0.9
-    const fov = portrait ? pose.fov * 1.35 : pose.fov
+    ASPECT = size.width / size.height
+    const portrait = ASPECT < 0.9
+    const fov = portrait && !pose.exactFov ? pose.fov * 1.35 : pose.fov
 
     // idle breathing, faded out while walking (the gait takes over)
     const t = clock.elapsedTime

@@ -18,7 +18,7 @@ const BLOCKS = [
   { key: 'a', data: DATA.a, x: 234.19, y: 267.78, w: 385.14, appearAt: 0.872, disappearAt: 0.935 },
   // "Everything was Messedup / So, I had to help them !": centre, as you near the pedestal; stays to the end.
   // y is 38 px above the Paper frame (318) so it clears the book in the live scene
-  { key: 'b', data: DATA.b, x: 587, y: 280, w: 536, appearAt: 0.945, disappearAt: 1.02 },
+  { key: 'b', data: DATA.b, x: 587, y: 280, w: 536, appearAt: 0.945, disappearAt: 0.975 },
 ]
 const DUR_OUT = 0.9 // s (Zero uses 0.3, slowed here)
 const OUT_STAGGER = 0.1 // s between lines on the way out

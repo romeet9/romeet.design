@@ -1,12 +1,12 @@
 import { useMemo, useRef } from 'react'
 import { useFrame } from '@react-three/fiber'
-import { RoundedBox } from '@react-three/drei'
 import * as THREE from 'three'
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js'
 import { RectAreaLightUniformsLib } from 'three/examples/jsm/lights/RectAreaLightUniformsLib.js'
 import { BASE, usePBR, meterBox, canvasTexture, speckle } from './assets'
 import { flutedShaft, capitalGeometry, baseGeometry } from './BuildingCinematic'
-import { useBladeGlyph } from './brand'
+import OpenBook from './OpenBook'
+import { bookLife } from './bookLife'
 import { rng } from './rand'
 import { volume, SUN_E, GLASS_T, BOOK_E } from './cinema'
 import { timeline } from './timeline'
@@ -744,10 +744,18 @@ function Oculus() {
     t.position.set(0, 0, HALL.bookZ)
     return t
   }, [])
+  const spot = useRef()
+  // while the book is lifted to be read the shaft fades (the pages carry their own light; the shaft would burn out the half under it)
+  useFrame(() => {
+    const t = bookLife(window.__bookC ?? timeline.bookC)
+    const sm = (a, b) => { const x = Math.min(1, Math.max(0, (t - a) / (b - a))); return x * x * (3 - 2 * x) }
+    if (spot.current) spot.current.intensity = BOOK_SPOT_I * (1 - 0.55 * sm(0, 0.12) - 0.33 * sm(0.12, 0.24))
+  })
   return (
     <group>
       <primitive object={target} />
       <spotLight
+        ref={spot}
         position={[0, OCULUS_Y, HALL.bookZ]}
         target={target}
         color="#ffd9a0"
@@ -836,95 +844,8 @@ function HallVolume() {
   return null
 }
 
-// ---------------- the levitating notebook ----------------
-function pageEdgeTexture() {
-  return canvasTexture(512, 64, (c, w, h) => {
-    c.fillStyle = '#efe4c8'
-    c.fillRect(0, 0, w, h)
-    for (let y = 0; y < h; y += 1.6) {
-      c.fillStyle = `rgba(120,95,60,${0.03 + Math.random() * 0.06})`
-      c.fillRect(0, y, w, 0.7)
-    }
-    speckle(c, w, h, 1500, 0.15, false)
-  })
-}
-
-function Notebook({ m }) {
-  const glyph = useBladeGlyph(0.1)
-  const W = 0.3
-  const D = 0.22
-  const T = 0.045
-  // No self-illumination: the notebook is lit only by the oculus spotlight, so its leather, gilt and
-  // page edges stay readable through real light falloff instead of glowing flat.
-  const coverMat = m.leather
-  const gilt = m.gilt
-  const parts = useMemo(() => {
-    // slightly irregular page block (hand-bound pages never line up perfectly)
-    const pages = new THREE.BoxGeometry(W - 0.012, T - 0.012, D - 0.01, 12, 4, 10)
-    const pos = pages.attributes.position
-    const r = rng(12)
-    for (let i = 0; i < pos.count; i++) {
-      const x = pos.getX(i)
-      const z = pos.getZ(i)
-      if (Math.abs(x) > W / 2 - 0.01) pos.setX(i, x + (r() - 0.5) * 0.0025)
-      if (Math.abs(z) > D / 2 - 0.01) pos.setZ(i, z + (r() - 0.5) * 0.0025)
-    }
-    // keep the box's flat normals: recomputing them over the jittered edges banded the pages under the top light
-    const edge = pageEdgeTexture()
-    // cream page edges: rough, slightly warm, they catch the plinth's bounce from below
-    const pageMat = new THREE.MeshStandardMaterial({ map: edge, roughness: 0.88, color: '#efe3c6' })
-    return { pages, pageMat }
-  }, [])
-  const tool = 0.004
-  const inset = 0.016
-  return (
-    <group>
-      {/* covers */}
-      <RoundedBox args={[W, 0.007, D]} radius={0.003} smoothness={2} position={[0, T / 2 - 0.0035, 0]} material={coverMat} castShadow receiveShadow />
-      <RoundedBox args={[W, 0.007, D]} radius={0.003} smoothness={2} position={[0, -T / 2 + 0.0035, 0]} material={coverMat} castShadow receiveShadow />
-      {/* rounded spine */}
-      <mesh position={[-W / 2 + 0.004, 0, 0]} rotation={[Math.PI / 2, 0, 0]} scale={[0.6, 1, 1]} material={coverMat} castShadow>
-        <cylinderGeometry args={[T / 2, T / 2, D, 24, 1, false, Math.PI, Math.PI]} />
-      </mesh>
-      {[-0.06, 0, 0.06].map((z) => (
-        <mesh key={z} position={[-W / 2 - 0.004, 0, z]} rotation={[Math.PI / 2, 0, 0]} material={gilt}>
-          <torusGeometry args={[T / 2 - 0.004, 0.0018, 6, 24, Math.PI]} />
-        </mesh>
-      ))}
-      <mesh geometry={parts.pages} position={[0.004, 0, 0]} material={parts.pageMat} castShadow receiveShadow />
-      {/* gold tooling: double border and corner bosses on the front cover */}
-      {[inset, inset + 0.008].map((o) => (
-        <group key={o} position={[0, T / 2 + 0.0004, 0]}>
-          <mesh position={[0, 0, D / 2 - o]} material={gilt}><boxGeometry args={[W - o * 2, 0.0012, tool * (o === inset ? 1 : 0.5)]} /></mesh>
-          <mesh position={[0, 0, -D / 2 + o]} material={gilt}><boxGeometry args={[W - o * 2, 0.0012, tool * (o === inset ? 1 : 0.5)]} /></mesh>
-          <mesh position={[W / 2 - o, 0, 0]} material={gilt}><boxGeometry args={[tool * (o === inset ? 1 : 0.5), 0.0012, D - o * 2]} /></mesh>
-          <mesh position={[-W / 2 + o, 0, 0]} material={gilt}><boxGeometry args={[tool * (o === inset ? 1 : 0.5), 0.0012, D - o * 2]} /></mesh>
-        </group>
-      ))}
-      {[[-1, -1], [1, -1], [-1, 1], [1, 1]].map(([a, b]) => (
-        <mesh key={`${a}${b}`} position={[a * (W / 2 - inset), T / 2 + 0.001, b * (D / 2 - inset)]} scale={[1, 0.35, 1]} material={gilt}>
-          <sphereGeometry args={[0.006, 12, 8]} />
-        </mesh>
-      ))}
-      {/* embossed Blade glyph in gold, laid on the cover */}
-      <mesh geometry={glyph} position={[0.012, T / 2 + 0.0005, 0]} rotation={[-Math.PI / 2, 0, 0]} scale={[1, 1, 0.08]} material={gilt} castShadow />
-    </group>
-  )
-}
-
+// ---------------- the levitating notebook (OpenBook.jsx: it opens, and the Weft case study is written onto its pages) ----------------
 function BookShrine({ m }) {
-  const book = useRef()
-  useFrame(({ clock }) => {
-    const t = clock.elapsedTime
-    const bob = HALL.bookY + 0.03 * Math.sin((t * Math.PI * 2) / 4) // ~4 s bob
-    if (book.current) {
-      book.current.position.y = bob
-      book.current.rotation.y = 0.35 + t * 0.06
-      book.current.rotation.x = 0.05 * Math.sin(t * 0.31)
-      book.current.rotation.z = 0.04 * Math.sin(t * 0.23 + 1)
-      // bookOpen (0..1) is reserved for the next chapter: timeline.bookOpen stays 0 for now
-    }
-  })
   return (
     <group>
       {/* low two-tier marble plinth with a gilt ring */}
@@ -937,9 +858,7 @@ function BookShrine({ m }) {
       <mesh position={[0, 0.12, HALL.bookZ]} material={m.blackMarble} castShadow receiveShadow>
         <cylinderGeometry args={[0.52, 0.55, 0.08, 64]} />
       </mesh>
-      <group ref={book} position={[0, HALL.bookY, HALL.bookZ]}>
-        <Notebook m={m} />
-      </group>
+      <OpenBook m={m} y0={HALL.bookY} z0={HALL.bookZ} />
     </group>
   )
 }
