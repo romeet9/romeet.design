@@ -28,12 +28,15 @@ const ASPECT_IMG = 1447 / 2048 // the boards' height / width
 const ZTOP = T / 2 - BOARD - 0.0012 // first leaf, lying on the stack
 const ZLOW = -T / 2 + BOARD + 0.0012 // first leaf once turned, lying on the back board
 const STEP = 0.0016
+const ROWS = 6 // rows per leaf (soft top / bottom fall-off)
 const SEG = 32 // columns per leaf (the gutter shading and the curl need them fine near the spine)
-const PAPER_K = 0.22 // brightness of the boards (unlit; the hall's exposure multiplies it)
+const PAPER_K = 0.24 // brightness of the boards (unlit; the hall's exposure multiplies it)
 const clamp01 = (v) => Math.min(1, Math.max(0, v))
 const ss = (a, b, v) => { const t = clamp01((v - a) / (b - a)); return t * t * (3 - 2 * t) }
 const lerp = (a, b, t) => a + (b - a) * t
 const UP = new THREE.Vector3(0, 1, 0)
+const PAPER_TINT = [1, 0.985, 0.955] // the hall's warm light on white paper, kept slight so the boards' own colours hold
+const LIGHT = new THREE.Vector2(-0.6, 0.8).normalize() // key light on the leaves, in the leaf's x-z plane
 
 function edgeTexture() {
   return canvasTexture(512, 64, (c, w, h) => {
@@ -104,9 +107,11 @@ export default function OpenBook({ m, x0 = 0, y0, z0 }) {
     const col = new Float32Array(pos.count * 3)
     for (let i = 0; i < pos.count; i++) {
       const x = d(pos.getX(i))
-      const k = 1 - 0.42 * Math.exp(-x / 0.016) - 0.1 * Math.pow(x / (W - 0.008), 3)
+      const yy = Math.abs(pos.getY(i)) / (g.parameters.height / 2)
+      const k = 1 - 0.42 * Math.exp(-x / 0.016) - 0.1 * Math.pow(x / (W - 0.008), 3) - 0.07 * Math.pow(yy, 4)
       col[i * 3] = col[i * 3 + 1] = col[i * 3 + 2] = Math.max(0.5, k)
     }
+    g.userData.base = col.slice()
     g.setAttribute('color', new THREE.BufferAttribute(col, 3))
   }
 
@@ -114,9 +119,10 @@ export default function OpenBook({ m, x0 = 0, y0, z0 }) {
     const Wl = W - 0.008, Hl = Wl * ASPECT_IMG
     return Array.from({ length: LEAVES }, () => {
       const mk = (flip) => {
-        const g = new THREE.PlaneGeometry(Wl, Hl, SEG, 1)
+        const g = new THREE.PlaneGeometry(Wl, Hl, SEG, ROWS)
         g.translate(Wl / 2, 0, 0)
         shadePage(g, (x) => x)
+        g.userData.side = flip ? -1 : 1
         if (flip) { const uv = g.attributes.uv; for (let i = 0; i < uv.count; i++) uv.setX(i, 1 - uv.getX(i)) }
         return g
       }
@@ -127,15 +133,28 @@ export default function OpenBook({ m, x0 = 0, y0, z0 }) {
   // a leaf turning about the spine: it rises, curls and lies down on the other side
   const bendLeaf = (geo, Wl, f) => {
     const p = geo.attributes.position
+    const colA = geo.attributes.color
+    const base = geo.userData.base
+    const side = geo.userData.side
     const n = SEG
     const beta = Math.PI * f
     const curl = 0.9 * Math.sin(beta)
     let x = 0, z = 0
     for (let j = 0; j <= n; j++) {
-      if (j > 0) { const bj = beta - curl * (j / n); x += (Wl / n) * Math.cos(bj); z += (Wl / n) * Math.sin(bj) }
-      for (const row of [0, 1]) { const idx = j + row * (n + 1); p.setX(idx, x); p.setZ(idx, z) }
+      const bj = beta - curl * (Math.min(j + 1, n) / n) // tangent angle of this column (the next segment's for the first)
+      if (j > 0) { const bq = beta - curl * (j / n); x += (Wl / n) * Math.cos(bq); z += (Wl / n) * Math.sin(bq) }
+      // a soft key light from above-left: the page's normal against it, so a turning leaf shades as it curls
+      const d = side * (-Math.sin(bj) * LIGHT.x + Math.cos(bj) * LIGHT.y)
+      const sh = 0.5 + 0.5 * clamp01((d + 0.1) / 0.9)
+      for (let row = 0; row <= ROWS; row++) {
+        const idx = j + row * (n + 1)
+        p.setX(idx, x); p.setZ(idx, z)
+        const v = base[idx * 3] * sh
+        colA.setXYZ(idx, v, v, v)
+      }
     }
     p.needsUpdate = true
+    colA.needsUpdate = true
     geo.computeBoundingSphere()
   }
 
@@ -191,8 +210,8 @@ export default function OpenBook({ m, x0 = 0, y0, z0 }) {
 
     if (!exiting) {
       const em = window.__bookEm ?? PAPER_K
-      mats.lining.color.setScalar(em)
-      for (let k = 0; k < LEAVES; k++) { mats.front[k].color.setScalar(em); mats.back[k].color.setScalar(em) }
+      mats.lining.color.setRGB(em * PAPER_TINT[0], em * PAPER_TINT[1], em * PAPER_TINT[2])
+      for (let k = 0; k < LEAVES; k++) { mats.front[k].color.setRGB(em * PAPER_TINT[0], em * PAPER_TINT[1], em * PAPER_TINT[2]); mats.back[k].color.copy(mats.front[k].color) }
     }
   })
 
@@ -220,7 +239,7 @@ export default function OpenBook({ m, x0 = 0, y0, z0 }) {
         <group ref={cover} position={[0, 0, T / 2 - BOARD / 2]}>
           <RoundedBox args={[W, H, BOARD]} radius={0.003} smoothness={2} position={[W / 2, 0, 0]} material={m.leather} castShadow receiveShadow />
           <mesh position={[W / 2, 0, -BOARD / 2 - 0.0005]} rotation={[0, Math.PI, 0]} material={mats.lining}>
-            <planeGeometry ref={(g) => { if (g && !g.attributes.color) shadePage(g, (x) => (W - 0.008) / 2 - x) }} args={[W - 0.008, (W - 0.008) * ASPECT_IMG, SEG, 1]} />
+            <planeGeometry ref={(g) => { if (g && !g.attributes.color) shadePage(g, (x) => (W - 0.008) / 2 - x) }} args={[W - 0.008, (W - 0.008) * ASPECT_IMG, SEG, ROWS]} />
           </mesh>
           {/* gold tooling: double border and corner bosses */}
           {[inset, inset + 0.008].map((o, i) => (
