@@ -3,15 +3,16 @@ import { useFrame } from '@react-three/fiber'
 import { RoundedBox } from '@react-three/drei'
 import * as THREE from 'three'
 import { BASE, canvasTexture } from './assets'
+import { WALL } from './cases'
 import { useBladeGlyph } from './brand'
 import { rng } from './rand'
 import { timeline } from './timeline'
 import { bookLife, READ_END, BOOK_W, BOOK_H, READ_SCALE } from './bookLife'
-import { PW, PH, PAGE_COUNT, CTA, paintPage, loadBookFonts } from './weftPages'
 
 // The levitating leather notebook that floats over the plinth in the banking hall. Closed, it is the same object as before
 // (gilt-tooled oxblood leather, the Blade glyph on the cover); scrolling opens it: it turns toward the viewer, the cover
-// swings over, four leaves turn and the Weft case study (weftPages.js) is written onto them. Everything is one scrubbed value,
+// swings over and one leaf turns: its four pages ARE the four case-study boards of the subway wall (cases.js `WALL`, A4 landscape),
+// each one filling a whole page edge to edge (the page has exactly the board's proportions). Everything is one scrubbed value,
 // `timeline.bookC` (the chapter share, bookLife.js), so scrolling back closes it again. Dev: window.__bookC overrides it,
 // window.__bookEm sets how much the paper glows.
 //
@@ -20,14 +21,14 @@ const W = BOOK_W // page width, spine to fore-edge
 const H = BOOK_H // page height
 const T = 0.045 // closed thickness, boards included
 const BOARD = 0.007
-const LEAVES = 4
-const PAGES = LEAVES * 2 + 1
+const LEAVES = 2 // leaf 0 turns (its front is page 1, its back page 2); leaf 1 stays as the right-hand page 3, page 0 lines the cover
+const TURN = 1
+const PAGES = 4 // the four boards, in WALL order: spread 1 = pages 0 | 1, spread 2 = pages 2 | 3
+const ASPECT_IMG = 1447 / 2048 // the boards' height / width
 const ZTOP = T / 2 - BOARD - 0.0012 // first leaf, lying on the stack
 const ZLOW = -T / 2 + BOARD + 0.0012 // first leaf once turned, lying on the back board
 const STEP = 0.0016
-const PAPER_K = 0.26
-const WEFT_URL = 'https://weft.getblade.ai'
-const H_LEAF = H - 0.012
+const PAPER_K = 0.22 // brightness of the boards (unlit; the hall's exposure multiplies it)
 const clamp01 = (v) => Math.min(1, Math.max(0, v))
 const ss = (a, b, v) => { const t = clamp01((v - a) / (b - a)); return t * t * (3 - 2 * t) }
 const lerp = (a, b, t) => a + (b - a) * t
@@ -48,51 +49,34 @@ export default function OpenBook({ m, x0 = 0, y0, z0 }) {
   const root = useRef()
   const cover = useRef()
   const leaf = useRef([])
-  const cta = useRef(false) // true while the last spread is open and written (the button is live)
   const glyph = useBladeGlyph(0.1)
   const tmp = useMemo(() => ({ cp: new THREE.Vector3(), a: new THREE.Vector3(), b: new THREE.Vector3(), n: new THREE.Vector3(), q0: new THREE.Quaternion(), q1: new THREE.Quaternion(), e: new THREE.Euler() }), [])
 
-  // one canvas per page (the leaf k shows page 2k+1 on its front and 2k+2 on its back; page 0 lines the cover)
-  const pages = useMemo(
-    () =>
-      Array.from({ length: PAGES }, () => {
-        const cv = document.createElement('canvas')
-        cv.width = PW
-        cv.height = PH
-        const tex = new THREE.CanvasTexture(cv)
-        tex.colorSpace = THREE.SRGBColorSpace
-        tex.anisotropy = 16
-        tex.generateMipmaps = true
-        tex.minFilter = THREE.LinearMipmapLinearFilter
-        return { cv, tex, rev: -1 }
-      }),
-    [],
-  )
-  useEffect(() => {
-    let live = true
-    loadBookFonts(BASE).then(() => { if (live) pages.forEach((p) => { p.rev = -1 }) })
-    return () => { live = false }
-  }, [pages])
+  // one texture per page: the board image itself (2048 px wide; the leaf k shows page 2k+1 on its front and 2k+2 on its back, page 0 lines the cover)
+  const pages = useMemo(() => {
+    const loader = new THREE.TextureLoader()
+    return Array.from({ length: PAGES }, (_, i) => {
+      const tex = loader.load(`${BASE}${WALL[i].file}`)
+      tex.colorSpace = THREE.SRGBColorSpace
+      tex.anisotropy = 16
+      tex.generateMipmaps = true
+      tex.minFilter = THREE.LinearMipmapLinearFilter
+      return { tex }
+    })
+  }, [])
+  useEffect(() => () => pages.forEach((p) => p.tex.dispose()), [pages])
 
   const mats = useMemo(() => {
-    // The paper is UNLIT (MeshBasicMaterial): its colours and contrast are exactly what weftPages.js draws, whatever the hall lights do.
+    // The pages are UNLIT (MeshBasicMaterial): the boards show their own colours and contrast, whatever the hall lights do.
     // `PAPER_K` is the one brightness knob (the hall's exposure multiplies it; window.__bookEm overrides it while tuning).
     const paper = (map, extra) => new THREE.MeshBasicMaterial({ map, color: new THREE.Color(PAPER_K, PAPER_K, PAPER_K), ...extra })
     const edge = edgeTexture()
-    // the last right-hand page is still blank: the same paper as the written ones (gutter shading included)
-    const blank = document.createElement('canvas')
-    blank.width = PW
-    blank.height = PH
-    paintPage(blank.getContext('2d'), 9, 0)
-    const blankTex = new THREE.CanvasTexture(blank)
-    blankTex.colorSpace = THREE.SRGBColorSpace
-    const plain = paper(blankTex)
     return {
       edge: new THREE.MeshStandardMaterial({ map: edge, roughness: 0.88, color: '#efe3c6' }),
-      plain,
+      plain: undefined,
       lining: paper(pages[0].tex),
-      front: pages.map((p, i) => (i % 2 === 1 ? paper(p.tex) : null)),
-      back: pages.map((p, i) => (i % 2 === 0 && i > 0 ? paper(p.tex, { side: THREE.BackSide }) : null)),
+      front: Array.from({ length: LEAVES }, (_, k) => paper(pages[2 * k + 1].tex)),
+      back: Array.from({ length: LEAVES }, (_, k) => paper((pages[2 * k + 2] || pages[3]).tex, { side: THREE.BackSide })),
     }
   }, [pages])
 
@@ -111,7 +95,7 @@ export default function OpenBook({ m, x0 = 0, y0, z0 }) {
   }, [])
 
   const leafGeo = useMemo(() => {
-    const Wl = W - 0.008, Hl = H - 0.012
+    const Wl = W - 0.008, Hl = Wl * ASPECT_IMG
     return Array.from({ length: LEAVES }, () => {
       const mk = (flip) => {
         const g = new THREE.PlaneGeometry(Wl, Hl, 16, 1)
@@ -178,9 +162,9 @@ export default function OpenBook({ m, x0 = 0, y0, z0 }) {
     }
 
     // ---- the leaves ----
-    const u = clamp01((t - 0.32) / 0.68) * LEAVES
+    const u = clamp01((t - 0.5) / 0.38) * TURN // the one leaf turns after the first spread has been read
     for (let k = 0; k < LEAVES; k++) {
-      const f = ss(0, 0.55, clamp01(u - k)) // flips in the first half of its slot, the second half is the dwell
+      const f = k < TURN ? ss(0, 0.55, clamp01(u - k)) : 0 // turns in the first half of its slot; leaf 1 stays
       const lf = leaf.current[k]
       if (!lf) continue
       bendLeaf(leafGeo[k].f, leafGeo[k].Wl, f)
@@ -188,29 +172,10 @@ export default function OpenBook({ m, x0 = 0, y0, z0 }) {
       lf.position.z = lerp(ZTOP - k * STEP, ZLOW + k * STEP, f) + Math.sin(Math.PI * f) * 0.012
     }
 
-    cta.current = t > 0.97 && !exiting
-
-    // ---- the text: the spread that has just turned to is written in ----
-    const dwell = (idx) => clamp01((u - idx - 0.55) / 0.4)
-    const reveal = (pg) => {
-      if (pg === 0) return ss(0.15, 0.27, t) // the inside of the cover is written as it opens
-      if (pg === 1) return ss(0.19, 0.31, t) // the first right-hand page, under the cover
-      const leafK = Math.floor((pg - 1) / 2)
-      return dwell(pg % 2 === 1 ? leafK - 1 : leafK)
-    }
     if (!exiting) {
       const em = window.__bookEm ?? PAPER_K
-      for (let no = 0; no < PAGES; no++) {
-        const p = pages[no]
-        const r = Math.round(reveal(no) * 50) / 50
-        if (r !== p.rev) {
-          p.rev = r
-          paintPage(p.cv.getContext('2d'), Math.min(no, PAGE_COUNT - 1), r)
-          p.tex.needsUpdate = true
-        }
-        const mt = no % 2 === 1 ? mats.front[no] : no === 0 ? mats.lining : mats.back[no]
-        if (mt) mt.color.setScalar(em)
-      }
+      mats.lining.color.setScalar(em)
+      for (let k = 0; k < LEAVES; k++) { mats.front[k].color.setScalar(em); mats.back[k].color.setScalar(em) }
     }
   })
 
@@ -232,7 +197,7 @@ export default function OpenBook({ m, x0 = 0, y0, z0 }) {
             </mesh>
           </group>
         ))}
-        <mesh geometry={block.g} position={[W / 2 + 0.004, 0, block.z]} material={[mats.edge, mats.edge, mats.edge, mats.edge, mats.plain, mats.edge]} castShadow receiveShadow />
+        <mesh geometry={block.g} position={[W / 2 + 0.004, 0, block.z]} material={mats.edge} castShadow receiveShadow />
 
         {/* the front board hinges on the spine; its inside carries page 0 */}
         <group ref={cover} position={[0, 0, T / 2 - BOARD / 2]}>
@@ -261,20 +226,8 @@ export default function OpenBook({ m, x0 = 0, y0, z0 }) {
         {/* the leaves */}
         {leafGeo.map((geo, k) => (
           <group key={k} ref={(el) => (leaf.current[k] = el)} position={[0, 0, ZTOP - k * STEP]}>
-            <mesh geometry={geo.f} material={mats.front[2 * k + 1]} frustumCulled={false} />
-            <mesh geometry={geo.b} material={mats.back[2 * k + 2]} frustumCulled={false} />
-            {/* the "Open weft.getblade.ai" button on the last written page: an invisible hit area over it (page px -> leaf metres) */}
-            {k === LEAVES - 1 && (
-              <mesh
-                position={[-geo.Wl + (geo.Wl * (CTA.x + CTA.w / 2)) / PW, H_LEAF / 2 - (H_LEAF * (CTA.y + 60 + CTA.h / 2)) / PH, 0.0015]}
-                onClick={(e) => { if (cta.current) { e.stopPropagation(); window.open(WEFT_URL, '_blank', 'noopener') } }}
-                onPointerOver={() => { if (cta.current) document.body.style.cursor = 'pointer' }}
-                onPointerOut={() => { document.body.style.cursor = '' }}
-              >
-                <planeGeometry args={[(geo.Wl * CTA.w) / PW, (H_LEAF * CTA.h) / PH]} />
-                <meshBasicMaterial transparent opacity={0} depthWrite={false} />
-              </mesh>
-            )}
+            <mesh geometry={geo.f} material={mats.front[k]} frustumCulled={false} />
+            <mesh geometry={geo.b} material={mats.back[k]} frustumCulled={false} />
           </group>
         ))}
       </group>
