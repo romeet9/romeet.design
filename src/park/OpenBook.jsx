@@ -28,6 +28,7 @@ const ASPECT_IMG = 1447 / 2048 // the boards' height / width
 const ZTOP = T / 2 - BOARD - 0.0012 // first leaf, lying on the stack
 const ZLOW = -T / 2 + BOARD + 0.0012 // first leaf once turned, lying on the back board
 const STEP = 0.0016
+const SEG = 32 // columns per leaf (the gutter shading and the curl need them fine near the spine)
 const PAPER_K = 0.22 // brightness of the boards (unlit; the hall's exposure multiplies it)
 const clamp01 = (v) => Math.min(1, Math.max(0, v))
 const ss = (a, b, v) => { const t = clamp01((v - a) / (b - a)); return t * t * (3 - 2 * t) }
@@ -69,11 +70,14 @@ export default function OpenBook({ m, x0 = 0, y0, z0 }) {
   const mats = useMemo(() => {
     // The pages are UNLIT (MeshBasicMaterial): the boards show their own colours and contrast, whatever the hall lights do.
     // `PAPER_K` is the one brightness knob (the hall's exposure multiplies it; window.__bookEm overrides it while tuning).
-    const paper = (map, extra) => new THREE.MeshBasicMaterial({ map, color: new THREE.Color(PAPER_K, PAPER_K, PAPER_K), ...extra })
+    const paper = (map, extra) => new THREE.MeshBasicMaterial({ map, vertexColors: true, color: new THREE.Color(PAPER_K, PAPER_K, PAPER_K), ...extra })
     const edge = edgeTexture()
+    // gold leaf for the cover: the hall's own gilt is a pure metal, which reflects nothing here (the environment is almost black)
+    // and so reads as brown paint; this one keeps some metal glint and a faint warm self-light so it stays gold at any angle
+    const gold = new THREE.MeshStandardMaterial({ color: '#dcaf55', metalness: 0.8, roughness: 0.28, emissive: '#6e4812', emissiveIntensity: 0.28 })
     return {
+      gold,
       edge: new THREE.MeshStandardMaterial({ map: edge, roughness: 0.88, color: '#efe3c6' }),
-      plain: undefined,
       lining: paper(pages[0].tex),
       front: Array.from({ length: LEAVES }, (_, k) => paper(pages[2 * k + 1].tex)),
       back: Array.from({ length: LEAVES }, (_, k) => paper((pages[2 * k + 2] || pages[3]).tex, { side: THREE.BackSide })),
@@ -94,12 +98,25 @@ export default function OpenBook({ m, x0 = 0, y0, z0 }) {
     return { g, z: -T / 2 + BOARD + th / 2 }
   }, [])
 
+  // vertex colours: a soft shadow in the gutter and a slight fall-off toward the fore-edge. `d` maps a vertex x to its distance from the spine.
+  const shadePage = (g, d) => {
+    const pos = g.attributes.position
+    const col = new Float32Array(pos.count * 3)
+    for (let i = 0; i < pos.count; i++) {
+      const x = d(pos.getX(i))
+      const k = 1 - 0.42 * Math.exp(-x / 0.016) - 0.1 * Math.pow(x / (W - 0.008), 3)
+      col[i * 3] = col[i * 3 + 1] = col[i * 3 + 2] = Math.max(0.5, k)
+    }
+    g.setAttribute('color', new THREE.BufferAttribute(col, 3))
+  }
+
   const leafGeo = useMemo(() => {
     const Wl = W - 0.008, Hl = Wl * ASPECT_IMG
     return Array.from({ length: LEAVES }, () => {
       const mk = (flip) => {
-        const g = new THREE.PlaneGeometry(Wl, Hl, 16, 1)
+        const g = new THREE.PlaneGeometry(Wl, Hl, SEG, 1)
         g.translate(Wl / 2, 0, 0)
+        shadePage(g, (x) => x)
         if (flip) { const uv = g.attributes.uv; for (let i = 0; i < uv.count; i++) uv.setX(i, 1 - uv.getX(i)) }
         return g
       }
@@ -110,7 +127,7 @@ export default function OpenBook({ m, x0 = 0, y0, z0 }) {
   // a leaf turning about the spine: it rises, curls and lies down on the other side
   const bendLeaf = (geo, Wl, f) => {
     const p = geo.attributes.position
-    const n = 16
+    const n = SEG
     const beta = Math.PI * f
     const curl = 0.9 * Math.sin(beta)
     let x = 0, z = 0
@@ -192,7 +209,7 @@ export default function OpenBook({ m, x0 = 0, y0, z0 }) {
         </mesh>
         {[-0.12, 0, 0.12].map((y) => (
           <group key={y} position={[0.004, y, 0]} scale={[0.6, 1, 1]}>
-            <mesh rotation={[Math.PI / 2, 0, Math.PI / 2]} material={m.gilt}>
+            <mesh rotation={[Math.PI / 2, 0, Math.PI / 2]} material={mats.gold}>
               <torusGeometry args={[T / 2 + 0.0006, 0.0018, 6, 24, Math.PI]} />
             </mesh>
           </group>
@@ -203,24 +220,24 @@ export default function OpenBook({ m, x0 = 0, y0, z0 }) {
         <group ref={cover} position={[0, 0, T / 2 - BOARD / 2]}>
           <RoundedBox args={[W, H, BOARD]} radius={0.003} smoothness={2} position={[W / 2, 0, 0]} material={m.leather} castShadow receiveShadow />
           <mesh position={[W / 2, 0, -BOARD / 2 - 0.0005]} rotation={[0, Math.PI, 0]} material={mats.lining}>
-            <planeGeometry args={[W - 0.008, H - 0.012]} />
+            <planeGeometry ref={(g) => { if (g && !g.attributes.color) shadePage(g, (x) => (W - 0.008) / 2 - x) }} args={[W - 0.008, (W - 0.008) * ASPECT_IMG, SEG, 1]} />
           </mesh>
           {/* gold tooling: double border and corner bosses */}
           {[inset, inset + 0.008].map((o, i) => (
             <group key={o} position={[W / 2, 0, ZC]}>
-              <mesh position={[0, H / 2 - o, 0]} material={m.gilt}><boxGeometry args={[W - o * 2, tool * (i ? 0.5 : 1), 0.0012]} /></mesh>
-              <mesh position={[0, -H / 2 + o, 0]} material={m.gilt}><boxGeometry args={[W - o * 2, tool * (i ? 0.5 : 1), 0.0012]} /></mesh>
-              <mesh position={[W / 2 - o, 0, 0]} material={m.gilt}><boxGeometry args={[tool * (i ? 0.5 : 1), H - o * 2, 0.0012]} /></mesh>
-              <mesh position={[-W / 2 + o, 0, 0]} material={m.gilt}><boxGeometry args={[tool * (i ? 0.5 : 1), H - o * 2, 0.0012]} /></mesh>
+              <mesh position={[0, H / 2 - o, 0]} material={mats.gold}><boxGeometry args={[W - o * 2, tool * (i ? 0.5 : 1), 0.0012]} /></mesh>
+              <mesh position={[0, -H / 2 + o, 0]} material={mats.gold}><boxGeometry args={[W - o * 2, tool * (i ? 0.5 : 1), 0.0012]} /></mesh>
+              <mesh position={[W / 2 - o, 0, 0]} material={mats.gold}><boxGeometry args={[tool * (i ? 0.5 : 1), H - o * 2, 0.0012]} /></mesh>
+              <mesh position={[-W / 2 + o, 0, 0]} material={mats.gold}><boxGeometry args={[tool * (i ? 0.5 : 1), H - o * 2, 0.0012]} /></mesh>
             </group>
           ))}
           {[[-1, -1], [1, -1], [-1, 1], [1, 1]].map(([sx, sy]) => (
-            <mesh key={`${sx}${sy}`} position={[W / 2 + sx * (W / 2 - inset), sy * (H / 2 - inset), ZC + 0.0006]} scale={[1, 1, 0.35]} material={m.gilt}>
+            <mesh key={`${sx}${sy}`} position={[W / 2 + sx * (W / 2 - inset), sy * (H / 2 - inset), ZC + 0.0006]} scale={[1, 1, 0.35]} material={mats.gold}>
               <sphereGeometry args={[0.006, 12, 8]} />
             </mesh>
           ))}
           {/* embossed Blade glyph in gold */}
-          <mesh geometry={glyph} position={[W / 2 + 0.012, 0, ZC + 0.0001]} scale={[1, 1, 0.08]} material={m.gilt} castShadow />
+          <mesh geometry={glyph} position={[W / 2 + 0.012, 0, ZC + 0.0001]} scale={[1, 1, 0.08]} material={mats.gold} castShadow />
         </group>
 
         {/* the leaves */}
