@@ -6,8 +6,8 @@ import { BASE, canvasTexture } from './assets'
 import { useBladeGlyph } from './brand'
 import { rng } from './rand'
 import { timeline } from './timeline'
-import { bookLife, READ_END, BOOK_W, READ_SCALE } from './bookLife'
-import { PW, PH, PAGE_COUNT, paintPage, loadBookFonts } from './weftPages'
+import { bookLife, READ_END, BOOK_W, BOOK_H, READ_SCALE } from './bookLife'
+import { PW, PH, PAGE_COUNT, CTA, paintPage, loadBookFonts } from './weftPages'
 
 // The levitating leather notebook that floats over the plinth in the banking hall. Closed, it is the same object as before
 // (gilt-tooled oxblood leather, the Blade glyph on the cover); scrolling opens it: it turns toward the viewer, the cover
@@ -17,7 +17,7 @@ import { PW, PH, PAGE_COUNT, paintPage, loadBookFonts } from './weftPages'
 //
 // Built in a "page" frame (spine along y, page normal +z) and laid flat by the wrapper group (rotation.x = -90 deg).
 const W = BOOK_W // page width, spine to fore-edge
-const H = 0.22 // page height
+const H = BOOK_H // page height
 const T = 0.045 // closed thickness, boards included
 const BOARD = 0.007
 const LEAVES = 4
@@ -25,9 +25,9 @@ const PAGES = LEAVES * 2 + 1
 const ZTOP = T / 2 - BOARD - 0.0012 // first leaf, lying on the stack
 const ZLOW = -T / 2 + BOARD + 0.0012 // first leaf once turned, lying on the back board
 const STEP = 0.0016
+const PAPER_K = 0.26
 const WEFT_URL = 'https://weft.getblade.ai'
 const H_LEAF = H - 0.012
-const X0 = 72 // page margin of weftPages.js (button left edge, px)
 const clamp01 = (v) => Math.min(1, Math.max(0, v))
 const ss = (a, b, v) => { const t = clamp01((v - a) / (b - a)); return t * t * (3 - 2 * t) }
 const lerp = (a, b, t) => a + (b - a) * t
@@ -61,7 +61,7 @@ export default function OpenBook({ m, x0 = 0, y0, z0 }) {
         cv.height = PH
         const tex = new THREE.CanvasTexture(cv)
         tex.colorSpace = THREE.SRGBColorSpace
-        tex.anisotropy = 8
+        tex.anisotropy = 16
         tex.generateMipmaps = true
         tex.minFilter = THREE.LinearMipmapLinearFilter
         return { cv, tex, rev: -1 }
@@ -75,9 +75,18 @@ export default function OpenBook({ m, x0 = 0, y0, z0 }) {
   }, [pages])
 
   const mats = useMemo(() => {
-    const paper = (map, extra) => new THREE.MeshStandardMaterial({ map, color: '#cfcac0', emissiveMap: map, emissive: new THREE.Color('#ffffff'), emissiveIntensity: 0.3, roughness: 0.88, metalness: 0, ...extra })
+    // The paper is UNLIT (MeshBasicMaterial): its colours and contrast are exactly what weftPages.js draws, whatever the hall lights do.
+    // `PAPER_K` is the one brightness knob (the hall's exposure multiplies it; window.__bookEm overrides it while tuning).
+    const paper = (map, extra) => new THREE.MeshBasicMaterial({ map, color: new THREE.Color(PAPER_K, PAPER_K, PAPER_K), ...extra })
     const edge = edgeTexture()
-    const plain = new THREE.MeshStandardMaterial({ map: edge, color: '#efe3c6', roughness: 0.9, emissive: new THREE.Color('#e9dcc0'), emissiveIntensity: 0.12 })
+    // the last right-hand page is still blank: the same paper as the written ones (gutter shading included)
+    const blank = document.createElement('canvas')
+    blank.width = PW
+    blank.height = PH
+    paintPage(blank.getContext('2d'), 9, 0)
+    const blankTex = new THREE.CanvasTexture(blank)
+    blankTex.colorSpace = THREE.SRGBColorSpace
+    const plain = paper(blankTex)
     return {
       edge: new THREE.MeshStandardMaterial({ map: edge, roughness: 0.88, color: '#efe3c6' }),
       plain,
@@ -169,7 +178,7 @@ export default function OpenBook({ m, x0 = 0, y0, z0 }) {
     }
 
     // ---- the leaves ----
-    const u = clamp01((t - 0.24) / 0.76) * LEAVES
+    const u = clamp01((t - 0.32) / 0.68) * LEAVES
     for (let k = 0; k < LEAVES; k++) {
       const f = ss(0, 0.55, clamp01(u - k)) // flips in the first half of its slot, the second half is the dwell
       const lf = leaf.current[k]
@@ -184,13 +193,13 @@ export default function OpenBook({ m, x0 = 0, y0, z0 }) {
     // ---- the text: the spread that has just turned to is written in ----
     const dwell = (idx) => clamp01((u - idx - 0.55) / 0.4)
     const reveal = (pg) => {
-      if (pg === 0) return ss(0.17, 0.3, t) // the inside of the cover is written as it opens
-      if (pg === 1) return ss(0.2, 0.34, t) // the first right-hand page, under the cover
+      if (pg === 0) return ss(0.15, 0.27, t) // the inside of the cover is written as it opens
+      if (pg === 1) return ss(0.19, 0.31, t) // the first right-hand page, under the cover
       const leafK = Math.floor((pg - 1) / 2)
       return dwell(pg % 2 === 1 ? leafK - 1 : leafK)
     }
     if (!exiting) {
-      const em = window.__bookEm ?? 0.3
+      const em = window.__bookEm ?? PAPER_K
       for (let no = 0; no < PAGES; no++) {
         const p = pages[no]
         const r = Math.round(reveal(no) * 50) / 50
@@ -200,7 +209,7 @@ export default function OpenBook({ m, x0 = 0, y0, z0 }) {
           p.tex.needsUpdate = true
         }
         const mt = no % 2 === 1 ? mats.front[no] : no === 0 ? mats.lining : mats.back[no]
-        if (mt) mt.emissiveIntensity = em
+        if (mt) mt.color.setScalar(em)
       }
     }
   })
@@ -216,7 +225,7 @@ export default function OpenBook({ m, x0 = 0, y0, z0 }) {
         <mesh position={[0.004, 0, 0]} scale={[0.6, 1, 1]} material={m.leather} castShadow>
           <cylinderGeometry args={[T / 2, T / 2, H, 24, 1, false, Math.PI, Math.PI]} />
         </mesh>
-        {[-0.06, 0, 0.06].map((y) => (
+        {[-0.12, 0, 0.12].map((y) => (
           <group key={y} position={[0.004, y, 0]} scale={[0.6, 1, 1]}>
             <mesh rotation={[Math.PI / 2, 0, Math.PI / 2]} material={m.gilt}>
               <torusGeometry args={[T / 2 + 0.0006, 0.0018, 6, 24, Math.PI]} />
@@ -257,12 +266,12 @@ export default function OpenBook({ m, x0 = 0, y0, z0 }) {
             {/* the "Open weft.getblade.ai" button on the last written page: an invisible hit area over it (page px -> leaf metres) */}
             {k === LEAVES - 1 && (
               <mesh
-                position={[-geo.Wl + (geo.Wl * (X0 + 230)) / PW, H_LEAF / 2 - (H_LEAF * 609) / PH, 0.0015]}
+                position={[-geo.Wl + (geo.Wl * (CTA.x + CTA.w / 2)) / PW, H_LEAF / 2 - (H_LEAF * (CTA.y + 60 + CTA.h / 2)) / PH, 0.0015]}
                 onClick={(e) => { if (cta.current) { e.stopPropagation(); window.open(WEFT_URL, '_blank', 'noopener') } }}
                 onPointerOver={() => { if (cta.current) document.body.style.cursor = 'pointer' }}
                 onPointerOut={() => { document.body.style.cursor = '' }}
               >
-                <planeGeometry args={[(geo.Wl * 460) / PW, (H_LEAF * 78) / PH]} />
+                <planeGeometry args={[(geo.Wl * CTA.w) / PW, (H_LEAF * CTA.h) / PH]} />
                 <meshBasicMaterial transparent opacity={0} depthWrite={false} />
               </mesh>
             )}

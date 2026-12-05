@@ -7,7 +7,7 @@ import { HALL, hallToWorld } from './InteriorCinematicV2'
 import { timeline } from './timeline'
 import { HALL_EXPOSURE, STATION_EXPOSURE } from './cinema'
 
-import { bookLife, BOOK_PX, BOOK_W, READ_SCALE } from './bookLife'
+import { bookLife, BOOK_PX, BOOK_W, BOOK_H, READ_SCALE } from './bookLife'
 
 const DEG = Math.PI / 180
 let ASPECT = 1.6 // viewport aspect, set every frame (the lens for the open book depends on it)
@@ -239,8 +239,11 @@ function readPose(p) {
   const [wx, , wz] = hallToWorld(0, 0, HALL_REST_Z)
   const dz = HALL_REST_Z - HALL.bookZ
   const dy = 1.68 - (HALL.bookY + 0.05)
-  const tanHalf = (2 * BOOK_W * READ_SCALE) / (0.9 * 2 * Math.hypot(dz, dy) * ASPECT) // the open spread fills ~90 % of the width
-  const fovRead = Math.min(62, Math.max(22, (2 * Math.atan(tanHalf)) / DEG))
+  const dist = Math.hypot(dz, dy)
+  // the open spread fills ~90 % of the width and ~84 % of the height, whichever limits first (tall pages are usually height-limited)
+  const tanW = (2 * BOOK_W * READ_SCALE) / (0.9 * 2 * dist * ASPECT)
+  const tanH = (BOOK_H * READ_SCALE) / (0.84 * 2 * dist)
+  const fovRead = Math.min(62, Math.max(16, (2 * Math.atan(Math.max(tanW, tanH))) / DEG))
   const base = ASPECT < 0.9 ? 55 * 1.35 : 55
   return { x: wx, y: 1.68, z: wz, yaw: -90, pitch: lerp(restPitch, -Math.atan2(dy, dz) / DEG, k), roll: 0, fov: lerp(base, fovRead, k), exactFov: true }
 }

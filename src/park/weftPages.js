@@ -3,14 +3,17 @@
 // "items"; the page's reveal (0..1, scrubbed by scroll) is shared between its items in order, so a page is written
 // in: text appears character by character, swatches and diagrams fade in one after another.
 export const PW = 1024
-export const PH = 740
-const PAPER_A = '#f6eedb'
-const PAPER_B = '#ede1c5'
-const INK = '#18181b'
-const MUTED = '#5f5c55'
-const FAINT = '#a89f8a'
-const GOLD = '#8a5a1c'
-const X0 = 72
+export const PH = 1310 // portrait pages (0.28 x 0.36 m in the book): taller than wide, so there is room to breathe
+// the gilt button on the last page (px), used by OpenBook.jsx for its click area
+export const CTA = { x: 84, y: 980, w: 856, h: 116 }
+const PAPER_A = '#f8f3e6'
+const PAPER_B = '#f1e9d3'
+const INK = '#111113'
+const MUTED = '#45423b'
+const FAINT = '#a39a84'
+const GOLD = '#74480f'
+const X0 = 84
+const CW = 856 // content width
 const cl = (v) => Math.min(1, Math.max(0, v))
 const sans = (w, s) => `${w} ${s}px Geist, "Helvetica Neue", Arial, sans-serif`
 const mono = (w, s) => `${w} ${s}px "Geist Mono", ui-monospace, Menlo, monospace`
@@ -66,76 +69,82 @@ function para(c, text, x, y, maxW, lh, k, font, color) {
   return lines.length
 }
 const fade = (c, k, fn) => { if (k <= 0) return; c.save(); c.globalAlpha = cl(k); fn(); c.restore() }
-const hair = (c, x, y, w, k, col = FAINT) => { if (k > 0) { c.fillStyle = col; c.fillRect(x, y, w * cl(k), 1.5) } }
+const hair = (c, x, y, w, k, col = FAINT) => { if (k > 0) { c.fillStyle = col; c.fillRect(x, y, w * cl(k), 2) } }
 const box = (c, x, y, w, h, fill, stroke) => {
   if (fill) { c.fillStyle = fill; c.fillRect(x, y, w, h) }
-  if (stroke) { c.strokeStyle = stroke; c.lineWidth = 1.5; c.strokeRect(x + 0.75, y + 0.75, w - 1.5, h - 1.5) }
+  if (stroke) { c.strokeStyle = stroke; c.lineWidth = 2; c.strokeRect(x + 1, y + 1, w - 2, h - 2) }
 }
-const tick = (c, x, y, col) => { c.strokeStyle = col; c.lineWidth = 4; c.beginPath(); c.moveTo(x, y); c.lineTo(x + 9, y + 10); c.lineTo(x + 26, y - 12); c.stroke() }
-const cross = (c, x, y, col) => { c.strokeStyle = col; c.lineWidth = 4; c.beginPath(); c.moveTo(x, y - 12); c.lineTo(x + 20, y + 8); c.moveTo(x + 20, y - 12); c.lineTo(x, y + 8); c.stroke() }
+const tick = (c, x, y, col) => { c.strokeStyle = col; c.lineWidth = 7; c.beginPath(); c.moveTo(x, y); c.lineTo(x + 14, y + 16); c.lineTo(x + 40, y - 18); c.stroke() }
+const cross = (c, x, y, col) => { c.strokeStyle = col; c.lineWidth = 7; c.beginPath(); c.moveTo(x, y - 18); c.lineTo(x + 34, y + 16); c.moveTo(x + 34, y - 18); c.lineTo(x, y + 16); c.stroke() }
+// kicker + title + rule: the same on every page so the eye always starts in the same place
 const heading = (c, k, text, kicker) => {
-  write(c, kicker, X0, 84, k * 2, serif(15), GOLD)
-  write(c, text, X0, 150, k, sans(500, 50), INK)
+  write(c, kicker, X0, 118, k * 2, serif(24), GOLD)
+  write(c, text, X0, 214, k, sans(500, 76), INK)
+  hair(c, X0, 248, CW, k * 2, '#c9bfa6')
 }
 const button = (c, x, y, w, h, label, fill, ink, stroke) => {
   box(c, x, y, w, h, fill, stroke)
-  c.font = sans(500, 24); c.fillStyle = ink; c.textAlign = 'center'; c.fillText(label, x + w / 2, y + h / 2 + 8); c.textAlign = 'left'
+  c.font = sans(500, Math.min(40, h * 0.4)); c.fillStyle = ink; c.textAlign = 'center'; c.fillText(label, x + w / 2, y + h / 2 + Math.min(40, h * 0.4) * 0.34); c.textAlign = 'left'
 }
 
 const PAGES = [
   // 0 - inside the cover: the title page
   [
-    (c, k) => write(c, 'CASE STUDY 01  ·  BLADE AI', X0, 96, k, serif(16), GOLD),
-    (c, k) => write(c, 'Weft', X0 - 6, 290, k, sans(300, 210), INK),
-    (c, k) => write(c, 'The Blade AI design system', X0, 360, k, sans(400, 36), INK),
-    (c, k) => hair(c, X0, 404, 880, k),
-    (c, k) => write(c, 'v0.4.0   ·   @blade-ai/weft', X0, 462, k, mono(400, 25), MUTED),
-    (c, k) => write(c, '55 React components', X0, 512, k, mono(400, 25), MUTED),
-    (c, k) => write(c, 'Blade tokens in two tiers', X0, 562, k, mono(400, 25), MUTED),
-    (c, k) => write(c, 'An MCP server and a JSON spec for agents', X0, 612, k, mono(400, 25), MUTED),
+    (c, k) => write(c, 'CASE STUDY 01  ·  BLADE AI', X0, 140, k, serif(26), GOLD),
+    (c, k) => write(c, 'Weft', X0 - 10, 520, k, sans(300, 290), INK),
+    (c, k) => write(c, 'The Blade AI design system', X0, 626, k, sans(400, 48), INK),
+    (c, k) => hair(c, X0, 684, CW, k, '#c9bfa6'),
+    (c, k) => write(c, 'v0.4.0', X0, 770, k, mono(500, 36), INK),
+    (c, k) => write(c, '@blade-ai/weft', X0, 836, k, mono(400, 34), MUTED),
+    (c, k) => write(c, '55 React components', X0, 902, k, mono(400, 34), MUTED),
+    (c, k) => write(c, 'Two tiers of tokens', X0, 968, k, mono(400, 34), MUTED),
+    (c, k) => write(c, 'An MCP server for agents', X0, 1034, k, mono(400, 34), MUTED),
   ],
   // 1 - four principles
   (() => {
     const rows = [
       ['01', 'Square', 'No rounded corners. Edges, rules and an 8px grid carry the structure.'],
       ['02', 'Quiet', 'Neutral surfaces. Lime is kept for the single most important action.'],
-      ['03', 'Accessible', 'Contrast, full keyboard support and correct ARIA, by default.'],
-      ['04', 'Agent-readable', 'Every component ships a JSON spec, so an agent builds it like a developer would.'],
+      ['03', 'Accessible', 'Contrast, full keyboard support and correct ARIA by default.'],
+      ['04', 'Agent-readable', 'Every component ships a JSON spec an agent can build from.'],
     ]
     return [
       (c, k) => heading(c, k, 'Four principles', 'WEFT  ·  PRINCIPLES'),
       ...rows.map(([n, w, d], i) => (c, k) => {
-        const y = 232 + i * 124
-        hair(c, X0, y - 52, 880, k * 3)
-        write(c, n, X0, y, k * 3, mono(500, 22), GOLD)
-        write(c, w, X0 + 78, y + 2, k * 2, sans(500, 46), INK)
-        para(c, d, X0 + 78, y + 40, 780, 30, k, sans(400, 24), MUTED)
+        const y = 350 + i * 228
+        write(c, n, X0, y, k * 3, mono(500, 30), GOLD)
+        write(c, w, X0 + 96, y + 8, k * 2, sans(500, 62), INK)
+        para(c, d, X0 + 96, y + 62, 730, 42, k, sans(400, 32), MUTED)
+        if (i < 3) hair(c, X0, y + 152, CW, k * 3, '#ddd3ba')
       }),
     ]
   })(),
   // 2 - colour
   [
-    (c, k) => heading(c, k, 'Lime, and only once', 'WEFT  ·  COLOUR'),
-    (c, k) => para(c, 'One action is allowed to be loud. Everything else sits on a quiet neutral scale.', X0, 204, 860, 34, k, sans(400, 26), MUTED),
+    (c, k) => heading(c, k, 'Lime, only once', 'WEFT  ·  COLOUR'),
+    (c, k) => para(c, 'One action is allowed to be loud. Everything else sits on a quiet neutral scale.', X0, 334, CW, 46, k, sans(400, 34), MUTED),
     (c, k) => {
-      write(c, 'LIME', X0, 292, k * 3, serif(15), GOLD)
-      LIME.forEach((col, i) => fade(c, k * 11 - i, () => box(c, X0 + i * 80, 308, 74, 74, col, i < 2 ? '#d9d1ba' : null)))
+      write(c, 'LIME', X0, 510, k * 3, serif(26), GOLD)
+      LIME.forEach((col, i) => fade(c, k * 11 - i, () => box(c, X0 + i * 78, 534, 70, 120, col, i < 2 ? '#d3c9ae' : null)))
     },
     (c, k) => {
       fade(c, k, () => {
-        c.strokeStyle = INK; c.lineWidth = 3; c.strokeRect(X0 + 3 * 80 - 4, 304, 82, 82)
-        c.strokeRect(X0 + 4 * 80 - 4, 304, 82, 82)
+        c.strokeStyle = INK; c.lineWidth = 5
+        c.strokeRect(X0 + 3 * 78 - 4, 530, 78, 128)
+        c.strokeRect(X0 + 4 * 78 - 4, 530, 78, 128)
       })
-      write(c, '300  #BFE672  primary', X0 + 3 * 80 - 4, 414, k, mono(500, 16), INK)
-      write(c, '400  hover, pressed', X0 + 4 * 80 + 120, 414, k, mono(400, 16), MUTED)
+      write(c, '300 · #BFE672 · primary action', X0, 712, k, mono(500, 28), INK)
+      write(c, '400 · #A3CC52 · hover, pressed', X0, 754, k, mono(400, 28), MUTED)
     },
     (c, k) => {
-      write(c, 'ZINC', X0, 480, k * 3, serif(15), GOLD)
-      ZINC.forEach((col, i) => fade(c, k * 11 - i, () => box(c, X0 + i * 80, 496, 74, 74, col, i < 3 ? '#d9d1ba' : null)))
+      write(c, 'ZINC', X0, 850, k * 3, serif(26), GOLD)
+      ZINC.forEach((col, i) => fade(c, k * 11 - i, () => box(c, X0 + i * 78, 874, 70, 120, col, i < 3 ? '#d3c9ae' : null)))
     },
     (c, k) => {
-      fade(c, k, () => button(c, X0, 620, 220, 70, 'Save', LIME300, ZINC1000))
-      write(c, 'interactive.background.primary.default', X0 + 252, 662, k, mono(400, 18), MUTED)
+      fade(c, k, () => button(c, X0, 1090, 300, 100, 'Save', LIME300, ZINC1000))
+      write(c, 'interactive.', X0 + 336, 1124, k, mono(400, 28), MUTED)
+      write(c, 'background.primary.', X0 + 336, 1160, k, mono(400, 28), MUTED)
+      write(c, 'default', X0 + 336, 1196, k, mono(400, 28), MUTED)
     },
   ],
   // 3 - contrast and feedback
@@ -143,156 +152,145 @@ const PAGES = [
     const cards = [
       { bg: LIME300, ink: ZINC1000, ratio: '14.00 : 1', note: 'Label on lime', ok: true },
       { bg: LIME300, ink: '#FFFFFF', ratio: '1.42 : 1', note: 'White on lime fails', ok: false },
-      { bg: '#FFFFFF', ink: '#A3CC52', ratio: '1.86 : 1', note: 'Lime is never text or focus', ok: false, line: '#d9d1ba' },
+      { bg: '#FFFFFF', ink: '#A3CC52', ratio: '1.86 : 1', note: 'Lime is never text', ok: false, line: '#d3c9ae' },
     ]
     const chips = [
-      ['Positive', '#F0FDF4', '#008236'],
-      ['Negative', '#FEF2F2', '#C10007'],
-      ['Notice', '#FFFBEB', '#973C00'],
-      ['Information', '#EFF6FF', '#1447E6'],
-      ['Neutral', '#E4E4E7', '#09090B'],
+      ['Positive', '#F0FDF4', '#008236', 0, 0],
+      ['Negative', '#FEF2F2', '#C10007', 1, 0],
+      ['Notice', '#FFFBEB', '#973C00', 2, 0],
+      ['Information', '#EFF6FF', '#1447E6', 0, 1],
+      ['Neutral', '#E4E4E7', '#09090B', 1, 1],
     ]
     return [
-      (c, k) => heading(c, k, 'Contrast sets the rules', 'WEFT  ·  ACCESSIBILITY'),
+      (c, k) => heading(c, k, 'Contrast first', 'WEFT  ·  ACCESSIBILITY'),
       ...cards.map((cd, i) => (c, k) => {
-        const x = X0 + i * 300
+        const y = 310 + i * 212
         fade(c, k * 2, () => {
-          box(c, x, 196, 272, 132, cd.bg, cd.line)
-          c.font = sans(500, 44); c.fillStyle = cd.ink; c.textAlign = 'center'; c.fillText('Save', x + 136, 278); c.textAlign = 'left'
+          box(c, X0, y, 330, 176, cd.bg, cd.line)
+          c.font = sans(500, 58); c.fillStyle = cd.ink; c.textAlign = 'center'; c.fillText('Save', X0 + 165, y + 110); c.textAlign = 'left'
         })
-        write(c, cd.ratio, x, 372, k, mono(500, 28), INK)
-        fade(c, k * 3 - 2, () => (cd.ok ? tick(c, x + 214, 366, '#008236') : cross(c, x + 214, 366, '#C10007')))
-        write(c, cd.note, x, 404, k, sans(400, 20), MUTED)
+        write(c, cd.ratio, X0 + 370, y + 78, k, mono(500, 54), INK)
+        fade(c, k * 3 - 2, () => (cd.ok ? tick(c, X0 + 790, y + 62, '#008236') : cross(c, X0 + 790, y + 62, '#C10007')))
+        write(c, cd.note, X0 + 370, y + 134, k, sans(400, 32), MUTED)
       }),
-      (c, k) => write(c, 'FEEDBACK  ·  FIVE INTENTS, EACH IN LIGHT AND DARK', X0, 500, k, serif(15), GOLD),
-      ...chips.map(([n, bg, ink], i) => (c, k) => {
+      (c, k) => write(c, 'FEEDBACK  ·  FIVE INTENTS', X0, 1000, k, serif(26), GOLD),
+      ...chips.map(([n, bg, ink, col, row]) => (c, k) => {
         fade(c, k, () => {
-          const x = X0 + i * 180
-          box(c, x, 524, 164, 70, bg)
-          c.font = sans(500, 22); c.fillStyle = ink; c.fillText(n, x + 16, 566)
+          const x = X0 + col * 296
+          const y = 1030 + row * 98
+          box(c, x, y, 264, 80, bg, '#d9d2bf')
+          c.font = sans(500, 32); c.fillStyle = ink; c.fillText(n, x + 22, y + 52)
         })
       }),
-      (c, k) => para(c, 'The failures are written down next to the passes, so nobody has to rediscover them.', X0, 650, 860, 32, k, sans(400, 24), MUTED),
     ]
   })(),
   // 4 - tokens
   [
-    (c, k) => heading(c, k, 'A value is stored once', 'WEFT  ·  TOKENS'),
+    (c, k) => heading(c, k, 'One source of truth', 'WEFT  ·  TOKENS'),
     (c, k) => {
-      const tiers = [['GLOBAL', '163 tokens', 'raw values'], ['THEME', '83 tokens', 'colour by meaning'], ['COMPONENTS', 'no tokens of their own', 'ask for a purpose']]
+      const tiers = [['GLOBAL', '163 tokens', 'raw values'], ['THEME', '83 tokens', 'colour by meaning'], ['COMPONENTS', 'no tokens of their own', 'they ask for a purpose']]
       tiers.forEach(([a, b, d], i) => fade(c, k * 3 - i, () => {
-        const x = X0 + i * 300
-        box(c, x, 196, 252, 120, i === 1 ? '#ece0bd' : null, INK)
-        c.font = serif(16); c.fillStyle = GOLD; c.fillText(a, x + 18, 232)
-        c.font = sans(500, 26); c.fillStyle = INK; c.fillText(b, x + 18, 274)
-        c.font = sans(400, 20); c.fillStyle = MUTED; c.fillText(d, x + 18, 302)
-        if (i < 2) { c.fillStyle = INK; c.fillRect(x + 256, 255, 30, 2); c.beginPath(); c.moveTo(x + 286, 255); c.lineTo(x + 276, 249); c.lineTo(x + 276, 263); c.fill() }
+        const y = 300 + i * 188
+        box(c, X0, y, CW, 150, i === 1 ? '#efe4c3' : null, INK)
+        c.font = serif(26); c.fillStyle = GOLD; c.fillText(a, X0 + 28, y + 46)
+        c.font = sans(500, 46); c.fillStyle = INK; c.fillText(b, X0 + 28, y + 100)
+        c.font = sans(400, 30); c.fillStyle = MUTED; c.fillText(d, X0 + 28, y + 136)
+        if (i < 2) { c.fillStyle = INK; c.fillRect(X0 + CW / 2 - 1.5, y + 152, 3, 22); c.beginPath(); c.moveTo(X0 + CW / 2, y + 186); c.lineTo(X0 + CW / 2 - 10, y + 172); c.lineTo(X0 + CW / 2 + 10, y + 172); c.fill() }
       }))
     },
-    (c, k) => write(c, 'ONE VALUE, FOLLOWED THROUGH', X0, 392, k, serif(15), GOLD),
-    (c, k) => { fade(c, k, () => box(c, X0, 412, 54, 54, LIME300)); write(c, '#BFE672', X0 + 78, 450, k, mono(500, 26), INK) },
-    (c, k) => write(c, '--chromatic-lime-300', X0 + 78, 506, k, mono(500, 26), INK),
-    (c, k) => write(c, '--interactive-background-primary-default', X0 + 78, 562, k, mono(500, 26), INK),
-    (c, k) => { fade(c, k, () => button(c, X0 + 78, 586, 150, 54, 'Save', LIME300, ZINC1000)) },
-    (c, k) => write(c, 'group.property.intent.emphasis | state', X0, 690, k, mono(400, 22), GOLD),
+    (c, k) => write(c, 'ONE VALUE, FOLLOWED THROUGH', X0, 912, k, serif(26), GOLD),
+    (c, k) => { fade(c, k, () => box(c, X0, 944, 64, 64, LIME300, '#7d9a3a')); write(c, '#BFE672', X0 + 96, 990, k, mono(500, 40), INK) },
+    (c, k) => write(c, '--chromatic-lime-300', X0 + 96, 1058, k, mono(500, 34), INK),
+    (c, k) => write(c, '--interactive-background-', X0 + 96, 1116, k, mono(500, 32), INK),
+    (c, k) => write(c, '   primary-default', X0 + 96, 1156, k, mono(500, 32), INK),
+    (c, k) => write(c, 'group.property.intent.emphasis | state', X0, 1232, k, mono(400, 28), GOLD),
   ],
   // 5 - type
-  [
-    (c, k) => heading(c, k, 'Geist, in six sizes', 'WEFT  ·  TYPE'),
-    (c, k) => write(c, 'Aa', 700, 186, k, sans(300, 150), INK),
-    (c, k) => write(c, 'Page title', X0, 252, k, sans(300, 62), INK),
-    (c, k) => write(c, '48 / 56  ·  300', 640, 252, k, mono(400, 18), FAINT),
-    (c, k) => write(c, 'Section heading', X0, 318, k, sans(400, 36), INK),
-    (c, k) => write(c, '20 / 28  ·  400', 640, 318, k, mono(400, 18), FAINT),
-    (c, k) => write(c, 'Subtitle and large body', X0, 374, k, sans(400, 28), INK),
-    (c, k) => write(c, '16 / 26  ·  400', 640, 374, k, mono(400, 18), FAINT),
-    (c, k) => write(c, 'Body text and field values', X0, 424, k, sans(400, 25), INK),
-    (c, k) => write(c, '14 / 22  ·  400', 640, 424, k, mono(400, 18), FAINT),
-    (c, k) => write(c, 'Labels and table cells', X0, 470, k, sans(500, 22), INK),
-    (c, k) => write(c, '13 / 20  ·  500', 640, 470, k, mono(400, 18), FAINT),
-    (c, k) => write(c, 'Captions and helper text', X0, 510, k, sans(400, 20), MUTED),
-    (c, k) => write(c, '12 / 16  ·  400', 640, 510, k, mono(400, 18), FAINT),
-    (c, k) => hair(c, X0, 560, 880, k),
-    (c, k) => write(c, 'Geist Mono', X0, 618, k, mono(500, 30), INK),
-    (c, k) => write(c, 'token names, code values, OTP digits   4 8 1 9', X0 + 232, 618, k, mono(400, 20), MUTED),
-    (c, k) => para(c, 'Size, line height and tracking are separate tokens, always applied as a set.', X0, 672, 860, 30, k, sans(400, 22), MUTED),
-  ],
+  (() => {
+    const rows = [
+      ['Page title', sans(300, 76), '48 / 56  ·  300'],
+      ['Section heading', sans(400, 54), '20 / 28  ·  400'],
+      ['Subtitle, large body', sans(400, 42), '16 / 26  ·  400'],
+      ['Body text and values', sans(400, 36), '14 / 22  ·  400'],
+      ['Labels and table cells', sans(500, 32), '13 / 20  ·  500'],
+      ['Captions and helper text', sans(400, 28), '12 / 16  ·  400'],
+    ]
+    return [
+      (c, k) => heading(c, k, 'Geist, six sizes', 'WEFT  ·  TYPE'),
+      ...rows.map(([t, f, spec], i) => (c, k) => {
+        const y = 366 + i * 134
+        write(c, t, X0, y, k, f, INK)
+        write(c, spec, X0, y + 46, k, mono(400, 28), MUTED)
+      }),
+      (c, k) => hair(c, X0, 1130, CW, k, '#c9bfa6'),
+      (c, k) => write(c, 'Geist Mono', X0, 1196, k, mono(500, 44), INK),
+      (c, k) => write(c, 'tokens, code, 4 8 1 9', X0, 1244, k, mono(400, 30), MUTED),
+    ]
+  })(),
   // 6 - components
   [
-    (c, k) => heading(c, k, 'Fifty-five components', 'WEFT  ·  COMPONENTS'),
-    (c, k) => write(c, '18 actions and inputs   ·   37 display and navigation', X0, 204, k, sans(400, 24), MUTED),
+    (c, k) => heading(c, k, '55 components', 'WEFT  ·  COMPONENTS'),
+    (c, k) => write(c, '18 actions and inputs', X0, 324, k, sans(400, 32), MUTED),
+    (c, k) => write(c, '37 display and navigation', X0, 368, k, sans(400, 32), MUTED),
     (c, k) => fade(c, k, () => {
-      button(c, X0, 250, 200, 64, 'Save', LIME300, ZINC1000)
-      button(c, X0 + 224, 250, 200, 64, 'Cancel', '#F4F4F5', ZINC1000, '#8A8A93')
+      button(c, X0, 424, 270, 92, 'Save', LIME300, ZINC1000)
+      button(c, X0 + 298, 424, 270, 92, 'Cancel', '#F4F4F5', ZINC1000, '#71717B')
     }),
     (c, k) => fade(c, k, () => {
-      const x = X0, y = 360
-      c.font = sans(500, 20); c.fillStyle = INK; c.fillText('Workspace name', x, y)
-      box(c, x, y + 14, 424, 60, '#FFFFFF', '#8A8A93')
-      c.font = sans(400, 24); c.fillStyle = INK; c.fillText('Blade AI', x + 16, y + 52)
-      c.font = sans(400, 18); c.fillStyle = MUTED; c.fillText('Shown to everyone in the workspace.', x, y + 104)
+      const y = 600
+      c.font = sans(500, 30); c.fillStyle = INK; c.fillText('Workspace name', X0, y)
+      box(c, X0, y + 20, CW, 84, '#FFFFFF', '#71717B')
+      c.font = sans(400, 34); c.fillStyle = INK; c.fillText('Blade AI', X0 + 24, y + 76)
     }),
     (c, k) => fade(c, k, () => {
-      // checkboxes and a square switch
-      const x = X0 + 480, y = 262
-      box(c, x, y - 6, 34, 34, LIME300, ZINC1000); tick(c, x + 6, y + 12, ZINC1000)
-      c.font = sans(400, 22); c.fillStyle = INK; c.fillText('Checked', x + 50, y + 20)
-      box(c, x, y + 56, 34, 34, '#FFFFFF', '#8A8A93')
-      c.fillText('Unchecked', x + 50, y + 82)
-      box(c, x + 240, y - 4, 78, 38, LIME300, ZINC1000); box(c, x + 282, y, 32, 30, ZINC1000)
-      c.fillText('On', x + 336, y + 22)
+      const y = 760
+      box(c, X0, y, 52, 52, LIME300, ZINC1000); tick(c, X0 + 10, y + 28, ZINC1000)
+      c.font = sans(400, 34); c.fillStyle = INK; c.fillText('Checked', X0 + 76, y + 38)
+      box(c, X0 + 330, y + 2, 112, 52, LIME300, ZINC1000); box(c, X0 + 392, y + 8, 44, 40, ZINC1000)
+      c.fillText('On', X0 + 468, y + 38)
     }),
     (c, k) => fade(c, k, () => {
-      const x = X0 + 480, y = 400
-      box(c, x, y, 118, 44, '#E4E4E7'); c.font = sans(500, 20); c.fillStyle = ZINC1000; c.fillText('Draft', x + 18, y + 29)
-      box(c, x + 140, y, 150, 44, '#F0FDF4'); c.fillStyle = '#008236'; c.fillText('Published', x + 158, y + 29)
+      const y = 860
+      box(c, X0, y, 150, 62, '#E4E4E7'); c.font = sans(500, 30); c.fillStyle = ZINC1000; c.fillText('Draft', X0 + 24, y + 42)
+      box(c, X0 + 176, y, 210, 62, '#F0FDF4', '#B9F8CF'); c.fillStyle = '#008236'; c.fillText('Published', X0 + 200, y + 42)
     }),
     (c, k) => fade(c, k, () => {
-      box(c, X0 + 480, 470, 400, 74, '#F0FDF4', '#B9F8CF')
-      c.fillStyle = '#008236'; c.fillRect(X0 + 480, 470, 6, 74)
-      c.font = sans(500, 22); c.fillText('Changes saved', X0 + 506, 514)
+      box(c, X0, 968, CW, 110, '#F0FDF4', '#B9F8CF')
+      c.fillStyle = '#008236'; c.fillRect(X0, 968, 9, 110)
+      c.font = sans(500, 36); c.fillText('Changes saved', X0 + 40, 1036)
     }),
-    (c, k) => fade(c, k, () => {
-      box(c, X0, 592, 880, 14, '#E4E4E7'); box(c, X0, 592, 880 * 0.62, 14, LIME300)
-    }),
-    (c, k) => para(c, 'Each one carries its states, sizes and ARIA pattern, and none of them has a rounded corner.', X0, 660, 860, 32, k, sans(400, 24), MUTED),
+    (c, k) => fade(c, k, () => { box(c, X0, 1150, CW, 20, '#E4E4E7'); box(c, X0, 1150, CW * 0.62, 20, LIME300) }),
+    (c, k) => write(c, 'Not one rounded corner.', X0, 1230, k, sans(400, 32), MUTED),
   ],
   // 7 - agents
   (() => {
     const steps = [
-      ['llms.txt', 'A short index: what Weft is, and where the docs and specs live.'],
+      ['llms.txt', 'A short index of what Weft is and where its docs and specs live.'],
       ['MCP server', 'Connects a coding agent straight to Weft’s tooling.'],
-      ['spec command', 'Prints one component’s JSON spec by name.'],
+      ['spec command', 'Prints one component’s JSON spec, by name.'],
       ['JSON spec', 'Props, states mapped to tokens, sizes, keyboard, ARIA.'],
-      ['The rule', 'Use token names, never raw colours. Keep it square.'],
+      ['The rule', 'Token names, never raw colours. Keep it square.'],
     ]
     return [
-      (c, k) => heading(c, k, 'Written for agents too', 'WEFT  ·  AI USE'),
-      (c, k) => para(c, 'An agent should build a component the way a developer on the team would.', X0, 204, 860, 34, k, sans(400, 26), MUTED),
+      (c, k) => heading(c, k, 'Built for agents', 'WEFT  ·  AI USE'),
+      (c, k) => para(c, 'An agent should build a component the way a developer on the team would.', X0, 334, CW, 46, k, sans(400, 34), MUTED),
       ...steps.map(([a, d], i) => (c, k) => {
-        const y = 300 + i * 74
-        write(c, String(i + 1), X0, y, k * 3, mono(500, 24), GOLD)
-        write(c, a, X0 + 52, y, k * 2, mono(500, 28), INK)
-        write(c, d, X0 + 52, y + 32, k, sans(400, 22), MUTED)
-      }),
-      (c, k) => fade(c, k, () => {
-        box(c, 640, 480, 312, 190, '#ece0bd', INK)
-        c.font = serif(14); c.fillStyle = GOLD; c.fillText('A SPEC HOLDS', 658, 514)
-        c.font = mono(400, 22); c.fillStyle = INK
-        ;['props', 'states → tokens', 'sizes', 'keyboard', 'aria'].forEach((s, i) => c.fillText(s, 658, 550 + i * 28))
+        const y = 520 + i * 148
+        write(c, String(i + 1), X0, y, k * 3, mono(500, 32), GOLD)
+        write(c, a, X0 + 66, y, k * 2, mono(500, 44), INK)
+        para(c, d, X0 + 66, y + 46, 760, 38, k, sans(400, 30), MUTED)
       }),
     ]
   })(),
   // 8 - what is still open, and the way in
   [
-    (c, k) => heading(c, k, 'Still being built', 'WEFT  ·  v0.4.0'),
-    (c, k) => para(c, 'Overlay and chart tokens are not defined yet.', X0, 232, 860, 32, k, sans(400, 26), INK),
-    (c, k) => para(c, 'Layout tokens have names, and their values still need a decision.', X0, 300, 860, 32, k, sans(400, 26), INK),
-    (c, k) => para(c, 'A few tokens are waiting for an agreed name.', X0, 368, 860, 32, k, sans(400, 26), INK),
-    (c, k) => hair(c, X0, 440, 880, k),
-    (c, k) => para(c, 'The system lists what it has not finished, next to what it has.', X0, 490, 860, 32, k, sans(400, 24), MUTED),
-    (c, k) => fade(c, k, () => button(c, X0, 570, 460, 78, 'Open weft.getblade.ai', LIME300, ZINC1000)),
-    (c, k) => write(c, '→', X0 + 400, 620, k, sans(500, 30), ZINC1000),
+    (c, k) => heading(c, k, 'Still open', 'WEFT  ·  v0.4.0'),
+    (c, k) => para(c, 'Overlay and chart tokens are not defined yet.', X0, 372, CW, 56, k, sans(400, 38), INK),
+    (c, k) => para(c, 'Layout tokens have names. Their values still need a decision.', X0, 488, CW, 56, k, sans(400, 38), INK),
+    (c, k) => para(c, 'A few tokens are waiting for an agreed name.', X0, 648, CW, 56, k, sans(400, 38), INK),
+    (c, k) => hair(c, X0, 820, CW, k, '#c9bfa6'),
+    (c, k) => para(c, 'The system lists what it has not finished, next to what it has.', X0, 884, CW, 42, k, sans(400, 32), MUTED),
+    (c, k) => fade(c, k, () => button(c, CTA.x, CTA.y + 60, CTA.w, CTA.h, 'Open weft.getblade.ai  →', LIME300, ZINC1000)),
   ],
 ]
 export const PAGE_COUNT = PAGES.length
@@ -306,13 +304,20 @@ export function paintPage(c, no, r) {
   // paper fibre and foxing, seeded by the page number so it is stable
   let s = no * 7919 + 13
   const rnd = () => ((s = (s * 16807) % 2147483647) / 2147483647)
-  for (let i = 0; i < 520; i++) {
-    c.fillStyle = `rgba(110,80,40,${0.025 + rnd() * 0.05})`
+  for (let i = 0; i < 700; i++) {
+    c.fillStyle = `rgba(110,80,40,${0.02 + rnd() * 0.04})`
     c.fillRect(rnd() * PW, rnd() * PH, 1 + rnd() * 2.5, 1 + rnd() * 2.5)
   }
-  const vg = c.createRadialGradient(PW / 2, PH / 2, PH * 0.35, PW / 2, PH / 2, PH * 0.9)
+  // the page curves into the gutter: left pages (even) shade on their right edge, right pages (odd) on their left
+  const gx = no % 2 === 0 ? PW : 0
+  const gut = c.createLinearGradient(gx, 0, gx + (no % 2 === 0 ? -150 : 150), 0)
+  gut.addColorStop(0, 'rgba(70,45,15,0.26)')
+  gut.addColorStop(1, 'rgba(70,45,15,0)')
+  c.fillStyle = gut
+  c.fillRect(0, 0, PW, PH)
+  const vg = c.createRadialGradient(PW / 2, PH / 2, PH * 0.4, PW / 2, PH / 2, PH * 0.85)
   vg.addColorStop(0, 'rgba(120,80,30,0)')
-  vg.addColorStop(1, 'rgba(120,80,30,0.2)')
+  vg.addColorStop(1, 'rgba(120,80,30,0.1)')
   c.fillStyle = vg
   c.fillRect(0, 0, PW, PH)
   const items = PAGES[no] || []
@@ -325,10 +330,10 @@ export function paintPage(c, no, r) {
   // the gilt folio at the foot
   if (r > 0.02) {
     c.globalAlpha = cl(r * 3)
-    c.font = serif(15)
-    c.fillStyle = 'rgba(120,84,28,0.85)'
+    c.font = serif(24)
+    c.fillStyle = 'rgba(116,72,15,0.9)'
     c.textAlign = 'center'
-    c.fillText(String(no + 1).padStart(2, '0'), PW / 2, PH - 26)
+    c.fillText(String(no + 1).padStart(2, '0'), PW / 2, PH - 38)
     c.textAlign = 'left'
     c.globalAlpha = 1
   }
