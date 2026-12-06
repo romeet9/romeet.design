@@ -33,7 +33,7 @@ function distToRoute(x, z) {
 // tufts per m² by distance (LOD)
 const density = (d) => (d > 34 ? 0 : d < 5 ? 30 : 30 * Math.pow(5 / d, 1.15))
 
-function tuftGeometry(r) {
+export function tuftGeometry(r) {
   const pos = []
   const nor = []
   const col = []
@@ -84,7 +84,7 @@ function tuftGeometry(r) {
   return g
 }
 
-function grassMaterial(uniforms) {
+export function grassMaterial(uniforms) {
   const m = new THREE.MeshStandardMaterial({ vertexColors: true, side: THREE.DoubleSide, roughness: 0.88, envMapIntensity: 0.7 })
   m.onBeforeCompile = (s) => {
     s.uniforms.uTime = uniforms.uTime

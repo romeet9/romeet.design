@@ -5,9 +5,11 @@ import { WALL } from './cases'
 import { STAIRS, STAIR_TOP_Z, STAIR_BOT_Z, LAND_Z, stairFloor } from './Stairwell'
 import { HALL, hallToWorld } from './InteriorCinematicV2'
 import { timeline } from './timeline'
-import { HALL_EXPOSURE, STATION_EXPOSURE } from './cinema'
+import { HALL_EXPOSURE, STATION_EXPOSURE, VORTEX_EXPOSURE, ISLAND_EXPOSURE } from './cinema'
 
-import { bookLife, BOOK_PX, BOOK_W, BOOK_H, READ_SCALE } from './bookLife'
+import { BOX_PX, BOX_S, BOX_TOP, BOX_FLOOR, boxSwell } from './boxLife'
+import { VORTEX, vortexPose, warpV, VORTEX_PX } from './vortexPath'
+import { islandPose, ISLAND_PX, view as islandView } from './islandPath'
 
 const DEG = Math.PI / 180
 let ASPECT = 1.6 // viewport aspect, set every frame (the lens for the open book depends on it)
@@ -44,12 +46,19 @@ export const BEAT = {
   ST_WALK_END: 1.37, //     ...turning to face the train, in front of a door
   SPOT_END: 1.43, //        the first case-study board is lit and framed, the rest of the station dims
   SUB_END: 1.58, //         then the camera moves bay to bay along the wall, one full board at a time (read)
+  VORTEX_END: 1.16, //      the whirlpool after the box (BOOK_OPEN_START .. here); the subway beats above are parked (USE_SUBWAY)
 }
+// The story now ends in the whirlpool after the Box of Secrets. The subway chapter is intact but not reachable.
+export const USE_SUBWAY = false
+// After the box: the sky island (a desk and a notebook whose pages a hand turns) instead of the whirlpool (Vortex.jsx, kept).
+export const USE_ISLAND = true
+const WORLD_EXPOSURE = USE_ISLAND ? ISLAND_EXPOSURE : VORTEX_EXPOSURE
+const END_P = USE_SUBWAY ? BEAT.SUB_END : BEAT.VORTEX_END
 const LOOK_START = BEAT.FLASH_OUT_END - 0.025 // the head starts turning around the hall here
 // Minimum real time (s) each beat may take, however fast you scroll: caps the walk at a calm stroll.
 const WALK_SPEED = 7 // m/s peak (fast scrolling glides; the gait fades out above a stroll, see gaitFade)
 const RAMP = 0.12 // fraction of the walk spent accelerating / decelerating
-const MIN_SECONDS = { SUB_WALK: 16, STAIRS: 9, SUB_WHITE: 1.0, SUB_FADE: 1.6, ST_LOOK: 3.5, ST_WALK: 6, SPOT: 3.5, SUB_READ: 0.5, HOLD: 0.3, DOWN: 0.9, CLIMB: 4.5, ENTER: 3.4, WHITE: 1.0, WHITE_FADE: 1.2, LOOK: 10, WALK_IN: 10, HALL: 6.0, REST: 28 } // LOOK: the head turning around the hall
+const MIN_SECONDS = { SUB_WALK: 16, STAIRS: 9, SUB_WHITE: 1.0, SUB_FADE: 1.6, ST_LOOK: 3.5, ST_WALK: 6, SPOT: 3.5, SUB_READ: 0.5, HOLD: 0.3, DOWN: 0.9, CLIMB: 4.5, ENTER: 3.4, WHITE: 1.0, WHITE_FADE: 1.2, LOOK: 10, WALK_IN: 10, HALL: 6.0, REST: 15, VORTEX: 26 } // LOOK: the head turning around the hall
 const SCROLL_SMOOTH = 0.5 // s, critically damped glide on the raw scroll position (outdoors, before the bank)
 const SCROLL_SMOOTH_BANK = 0.9 // s, an even softer glide from the bank steps onward
 const SCROLL_SMOOTH_READ = 0.12 // s, reading the case-study wall: the view tracks the scroll almost one to one, no glide of its own
@@ -209,6 +218,8 @@ export function poseAt(p) {
         bokeh,
       }
     }
+    if (!USE_SUBWAY && p >= BEAT.BOOK_OPEN_START) return { pose: USE_ISLAND ? islandPose(beatT(p, BEAT.BOOK_OPEN_START, BEAT.VORTEX_END)) : vortexPose(warpV(beatT(p, BEAT.BOOK_OPEN_START, BEAT.VORTEX_END))), focus, bokeh }
+    if (!USE_SUBWAY && p >= BEAT.HALL_END) return { pose: boxPose(p), focus, bokeh }
     if (p >= BEAT.SUB_SWAP) return { pose: stationPose(p), focus, bokeh }
     if (p >= BEAT.DOOR_ARRIVE) return { pose: stairsPose(p), focus, bokeh }
     if (p >= BEAT.BOOK_OPEN_START) return { pose: exitPose(p), focus, bokeh }
@@ -232,20 +243,25 @@ export function poseAt(p) {
   return { pose, focus, bokeh }
 }
 
-// Reading the book: the head stays still before it, the lens narrows until the open spread fills the frame
-function readPose(p) {
+// The Box of Secrets: the head stays on the box while its lid opens, the camera drifts in and rises over it, then dives
+// down through the opening (the lens widens, speed builds) into the light. Hall-local metres: the box is at x 0, z = bookZ.
+const BOX_Y = HALL.bookY - 0.1 // base plate height (see InteriorCinematicV2 BookShrine)
+const BOX_TOP_Y = BOX_Y + BOX_TOP * BOX_S
+const BOX_FLOOR_Y = BOX_Y + BOX_FLOOR * BOX_S
+function boxPose(p) {
   const c = beatT(p, BEAT.HALL_END, BEAT.BOOK_OPEN_START)
-  const k = sstep(0, 0.16, bookLife(c)) // the book turns toward you and the lens narrows
-  const [wx, , wz] = hallToWorld(0, 0, HALL_REST_Z)
-  const dz = HALL_REST_Z - HALL.bookZ
-  const dy = 1.68 - (HALL.bookY + 0.05)
-  const dist = Math.hypot(dz, dy)
-  // the open spread fills ~90 % of the width and ~84 % of the height, whichever limits first (tall pages are usually height-limited)
-  const tanW = (2 * BOOK_W * READ_SCALE) / (0.9 * 2 * dist * ASPECT)
-  const tanH = (BOOK_H * READ_SCALE) / (0.84 * 2 * dist)
-  const fovRead = Math.min(62, Math.max(16, (2 * Math.atan(Math.max(tanW, tanH))) / DEG))
-  const base = ASPECT < 0.9 ? 55 * 1.35 : 55
-  return { x: wx, y: 1.68, z: wz, yaw: -90, pitch: lerp(restPitch, -Math.atan2(dy, dz) / DEG, k), roll: 0, fov: lerp(base, fovRead, k), exactFov: true }
+  const a = smoother(beatT(c, 0.05, 0.5)) //     drift in and rise over the box
+  const d = beatT(c, 0.5, 0.93) //               the dive
+  const dy = d * d * (3 - 2 * d) * 0.55 + d * d * d * 0.45 // eases in, then falls
+  const lzApproach = lerp(HALL_REST_Z, HALL.bookZ + 0.36, a)
+  const yApproach = lerp(1.68, BOX_TOP_Y + 0.62, a)
+  const lz = lerp(lzApproach, HALL.bookZ, smoother(d / 0.6))
+  const y = lerp(yApproach, BOX_FLOOR_Y + 0.12, dy)
+  const [wx, , wz] = hallToWorld(0, 0, lz)
+  const pitchA = lerp(restPitch, -Math.atan2(yApproach - (BOX_TOP_Y - 0.05), lzApproach - HALL.bookZ) / DEG, a)
+  const pitch = lerp(pitchA, -89, smoother(d / 0.8))
+  const fov = lerp(lerp(55, 44, a), 96, smoother(d))
+  return { x: wx, y, z: wz, yaw: -90, pitch, roll: 0, fov, exactFov: true }
 }
 
 // Leaving the book: swing round the plinth, then straight down the hall to the subway door, the head turning to it
@@ -358,33 +374,55 @@ const SPANS = [
   [BEAT.HALL_LOOK_END, (BEAT.HALL_LOOK_END - LOOK_START) / MIN_SECONDS.LOOK],
   [BEAT.HALL_END, (BEAT.HALL_END - BEAT.HALL_LOOK_END) / MIN_SECONDS.WALK_IN], //  the slow walk in to the book (~13 m)
   [BEAT.BOOK_OPEN_START, (1 - BEAT.HALL_END) / MIN_SECONDS.REST],
-  [BEAT.DOOR_ARRIVE, (BEAT.DOOR_ARRIVE - BEAT.BOOK_OPEN_START) / MIN_SECONDS.SUB_WALK], //  round the plinth to the subway door
-  [BEAT.SUB_SWAP, (BEAT.SUB_SWAP - BEAT.DOOR_ARRIVE) / MIN_SECONDS.STAIRS], //                  down the stairs
-  [BEAT.SUB_WHITE_END, (BEAT.SUB_WHITE_END - BEAT.SUB_SWAP) / MIN_SECONDS.SUB_WHITE],
-  [BEAT.SUB_FADE_END, (BEAT.SUB_FADE_END - BEAT.SUB_WHITE_END) / MIN_SECONDS.SUB_FADE],
-  [BEAT.ST_WALK_START, (BEAT.ST_WALK_START - BEAT.SUB_FADE_END) / MIN_SECONDS.ST_LOOK],
-  [BEAT.ST_WALK_END, (BEAT.ST_WALK_END - BEAT.ST_WALK_START) / MIN_SECONDS.ST_WALK],
-  [BEAT.SPOT_END, (BEAT.SPOT_END - BEAT.ST_WALK_END) / MIN_SECONDS.SPOT],
-  [BEAT.SUB_END, (BEAT.SUB_END - BEAT.SPOT_END) / MIN_SECONDS.SUB_READ],
+  ...(USE_SUBWAY
+    ? [
+    [BEAT.DOOR_ARRIVE, (BEAT.DOOR_ARRIVE - BEAT.BOOK_OPEN_START) / MIN_SECONDS.SUB_WALK], //  round the plinth to the subway door
+    [BEAT.SUB_SWAP, (BEAT.SUB_SWAP - BEAT.DOOR_ARRIVE) / MIN_SECONDS.STAIRS], //                  down the stairs
+    [BEAT.SUB_WHITE_END, (BEAT.SUB_WHITE_END - BEAT.SUB_SWAP) / MIN_SECONDS.SUB_WHITE],
+    [BEAT.SUB_FADE_END, (BEAT.SUB_FADE_END - BEAT.SUB_WHITE_END) / MIN_SECONDS.SUB_FADE],
+    [BEAT.ST_WALK_START, (BEAT.ST_WALK_START - BEAT.SUB_FADE_END) / MIN_SECONDS.ST_LOOK],
+    [BEAT.ST_WALK_END, (BEAT.ST_WALK_END - BEAT.ST_WALK_START) / MIN_SECONDS.ST_WALK],
+    [BEAT.SPOT_END, (BEAT.SPOT_END - BEAT.ST_WALK_END) / MIN_SECONDS.SPOT],
+    [BEAT.SUB_END, (BEAT.SUB_END - BEAT.SPOT_END) / MIN_SECONDS.SUB_READ],
+      ]
+    : [[BEAT.VORTEX_END, (BEAT.VORTEX_END - BEAT.BOOK_OPEN_START) / MIN_SECONDS.VORTEX]]),
   [9, 1],
 ]
 
 // door swing, heaven glow, white-out and the world swap, all from progress (fully reversible)
+const FK = USE_ISLAND ? 0.4 : 1 // the island chapter is long: its white fades over the first ~200 px of scroll, not 10 % of the chapter
 function fxAt(p) {
   timeline.p = p
   timeline.door = clamp01((p - BEAT.DOOR_OPEN_START) / (BEAT.DOOR_OPEN_END - BEAT.DOOR_OPEN_START))
   timeline.glow = p < BEAT.SWAP ? sstep(BEAT.GLOW_START, BEAT.FLASH_START + 0.015, p) : 0
   const flash1 = p < BEAT.ENTER_END ? sstep(BEAT.FLASH_START, BEAT.ENTER_END, p) : 1 - sstep(BEAT.WHITE_END, BEAT.FLASH_OUT_END, p)
-  timeline.flash = p < BEAT.SUB_FLASH_START ? flash1 : p < BEAT.SUB_SWAP ? sstep(BEAT.SUB_FLASH_START, BEAT.SUB_SWAP, p) : 1 - sstep(BEAT.SUB_WHITE_END, BEAT.SUB_FADE_END, p)
+  const boxPhase = !USE_SUBWAY && p >= BEAT.HALL_END // the Box of Secrets, then the whirlpool
+  const bc = beatT(p, BEAT.HALL_END, BEAT.BOOK_OPEN_START) // box chapter share
+  const vv = beatT(p, BEAT.BOOK_OPEN_START, BEAT.VORTEX_END) // whirlpool share
+  timeline.vortex = !USE_SUBWAY && p >= BEAT.BOOK_OPEN_START
+  timeline.vortexU = vv
+  timeline.vortexV = warpV(vv)
+  timeline.flash = boxPhase ? (bc < 1 && vv === 0 ? sstep(0.8, 0.99, bc) : 1 - sstep(0, 0.09 * FK, vv)) : p < BEAT.SUB_FLASH_START ? flash1 : p < BEAT.SUB_SWAP ? sstep(BEAT.SUB_FLASH_START, BEAT.SUB_SWAP, p) : 1 - sstep(BEAT.SUB_WHITE_END, BEAT.SUB_FADE_END, p)
   timeline.interior = p >= BEAT.SWAP // indoors: the hall, then the subway
-  timeline.station = p >= BEAT.SUB_SWAP
+  timeline.station = USE_SUBWAY && p >= BEAT.SUB_SWAP
   timeline.subDoor = clamp01((p - BEAT.SUB_DOOR_START) / (BEAT.SUB_DOOR_END - BEAT.SUB_DOOR_START))
   timeline.spot = sstep(BEAT.ST_WALK_END + 0.004, BEAT.SPOT_END, p)
   timeline.bookC = beatT(p, BEAT.HALL_END, BEAT.BOOK_OPEN_START) // the book chapter 0..1 (OpenBook.jsx)
   // Eye adaptation, a pure function of progress (so scrubbing back and forth is exact). Daylight is 1.
   // The pupil closes a little as the blazing doorway fills the view, then the light swamps it (white-out,
   // with bloom swelling); in the hall the dark-adapted eye opens up slowly over the first part of the walk.
-  if (p < BEAT.SWAP) {
+  if (boxPhase) {
+    if (vv === 0) {
+      // sucked into the box: the light swells to white (the same swell as at the bank doors)
+      timeline.exposure = HALL_EXPOSURE * Math.exp(Math.log(5) * sstep(0.78, 1, bc) ** 1.6)
+      timeline.veil = sstep(0.93, 1, bc)
+    } else {
+      // out of the white into the whirlpool
+      const adapt = sstep(0, 0.1 * FK, vv)
+      timeline.exposure = WORLD_EXPOSURE * Math.exp(Math.log(7) * (1 - adapt) ** 1.4)
+      timeline.veil = 1 - sstep(0, 0.07 * FK, vv)
+    }
+  } else if (p < BEAT.SWAP) {
     const squint = 1 - 0.25 * sstep(BEAT.GLOW_START, BEAT.FLASH_START, p)
     timeline.exposure = squint * Math.exp(Math.log(9) * sstep(BEAT.FLASH_START + 0.01, BEAT.ENTER_END, p) ** 1.6)
     timeline.veil = sstep(BEAT.ENTER_END - 0.03, BEAT.ENTER_END, p)
@@ -432,15 +470,19 @@ const POST = [
   [BEAT.WHITE_END, 150], //                                                         hold on white
   [BEAT.HALL_LOOK_END, 800], //                                                     fade in + look around the hall
   [BEAT.HALL_END, Math.round((HALL_START_Z - HALL_REST_Z) * PX_PER_M * WALK_K)], // walk to the book (~12.9 m)
-  [1, BOOK_PX], //                                                                       the book opens and the case study is read (bookLife.js)
-  [BEAT.DOOR_ARRIVE, Math.round((HALL_REST_Z - DOOR_LZ) * PX_PER_M * WALK_K * 0.5)], //  round the plinth, down the hall to the door: few scrolls, slow stroll (SUB_WALK s minimum)
-  [BEAT.SUB_SWAP, Math.round(STAIR_LEN * PX_PER_M * WALK_K)], //                         down the stairs, turn right
-  [BEAT.SUB_WHITE_END, 150], //                                                          hold on white
-  [BEAT.SUB_FADE_END, 400], //                                                           the platform appears
-  [BEAT.ST_WALK_START, 350], //                                                          take in the standing train
-  [BEAT.ST_WALK_END, Math.round(5.5 * PX_PER_M * WALK_K)], //                            six or seven steps, turn to the door
-  [BEAT.SPOT_END, 450], //                                                               the case-study wall lights up, the rest dims
-  [BEAT.SUB_END, 700 * (WALL.length - 1)], //                                            read: 700 px per board, bay to bay along the wall
+  [1, BOX_PX], //                                                                        the box opens and you are sucked in (boxLife.js)
+  ...(USE_SUBWAY
+    ? [
+    [BEAT.DOOR_ARRIVE, Math.round((HALL_REST_Z - DOOR_LZ) * PX_PER_M * WALK_K * 0.5)], //  round the plinth, down the hall to the door: few scrolls, slow stroll (SUB_WALK s minimum)
+    [BEAT.SUB_SWAP, Math.round(STAIR_LEN * PX_PER_M * WALK_K)], //                         down the stairs, turn right
+    [BEAT.SUB_WHITE_END, 150], //                                                          hold on white
+    [BEAT.SUB_FADE_END, 400], //                                                           the platform appears
+    [BEAT.ST_WALK_START, 350], //                                                          take in the standing train
+    [BEAT.ST_WALK_END, Math.round(5.5 * PX_PER_M * WALK_K)], //                            six or seven steps, turn to the door
+    [BEAT.SPOT_END, 450], //                                                               the case-study wall lights up, the rest dims
+    [BEAT.SUB_END, 700 * (WALL.length - 1)], //                                            read: 700 px per board, bay to bay along the wall
+      ]
+    : [[BEAT.VORTEX_END, USE_ISLAND ? ISLAND_PX : VORTEX_PX]]), //                                                        the burning note and the whirlpool
 ]
 export const POST_PX = POST.reduce((a, [, px]) => a + px, 0)
 // page height for the spacer: the viewport + the outdoor screens + the metre-based stretch
@@ -459,7 +501,7 @@ function progressForScroll(scrollY, vh) {
     rest -= px
     p0 = p1
   }
-  return BEAT.SUB_END
+  return END_P
 }
 // total scrollable distance (px) for a viewport height: the page is this + one viewport tall
 const scrollLengthPx = (vh) => OUTDOOR_SCREENS * vh + POST_PX
@@ -511,7 +553,7 @@ export default function CameraRig({ dof }) {
     const vmax = maxRate(s.p)
     const want = Math.max(-vmax, Math.min(vmax, (s.target - s.p) * (reading ? 14 : 3)))
     s.v += (want - s.v) * (1 - Math.exp(-dt * (reading ? 30 : 3.5)))
-    s.p = Math.min(BEAT.SUB_END, Math.max(0, s.p + s.v * dt))
+    s.p = Math.min(END_P, Math.max(0, s.p + s.v * dt))
     // dev-only frame capture: ?at=0.82 pins the timeline at that progress (or window.__parkAt set by a script)
     const pinned = window.__parkAt ?? AT_PARAM
     if (pinned != null) { s.p = pinned; s.v = 0 }
@@ -523,6 +565,7 @@ export default function CameraRig({ dof }) {
 
     // portrait: wider lens
     ASPECT = size.width / size.height
+    islandView.aspect = ASPECT
     const portrait = ASPECT < 0.9
     const fov = portrait && !pose.exactFov ? pose.fov * 1.35 : pose.fov
 

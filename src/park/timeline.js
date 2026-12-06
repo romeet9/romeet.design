@@ -11,5 +11,8 @@ export const timeline = {
   station: false, // true once past the second white-out: the subway platform replaces the hall (interior stays true)
   spot: 0, //       0 .. 1: the case-study wall is lit and the rest of the station dims
   subDoor: 0, // the subway door at the far end of the hall: 0 closed .. 1 open
+  vortex: false, // true once the Box of Secrets has swallowed you: the whirlpool replaces the hall (interior stays true)
+  vortexV: 0, //   0..1 along the whirlpool's path (page shredding, then the spiral descent; flat while a chit is held)
+  vortexU: 0, //   0..1 of the whirlpool's scroll (includes the holds); chitHold(i, u) in vortexPath.js
   bookC: 0, //    the book chapter, 0..1 (progress between BEAT.HALL_END and BEAT.BOOK_OPEN_START): the notebook opens and the case study is written (bookLife.js)
 }

@@ -12,6 +12,8 @@ export const SKY_ENV = 0.42 // environmentIntensity of the sun-clipped sky
 export const GLASS_T = 0.38 // transmittance of the hall's dusty leaded glass
 export const STATION_EXPOSURE = 6.2 // the subway platform shares the hall's dark-adapted exposure (= HALL_EXPOSURE) so the two read as one place
 export const HALL_EXPOSURE = 6.2 // the dark-adapted eye (raised from 4.2 so the whole hall reads while you look around) in the hall, relative to daylight
+export const VORTEX_EXPOSURE = 1.25 // the whirlpool is lit by its own embers and the note's fire, not by the hall's sun
+export const ISLAND_EXPOSURE = 1.0 // the sky island is in full daylight, like the park
 export const BOOK_E = 11 // oculus sun on the book cover: the brightest thing in the hall
 
 // Shared state the scene writes and the post effects read every frame (all in metres, world space).
@@ -320,7 +322,7 @@ export class EdgeBlurEffect extends Effect {
 // highlights, optical vignette, luminance-weighted film grain, and the white veil at peak white.
 export class GradeEffect extends Effect {
   constructor() {
-    super('GradeEffect', /* glsl */ `uniform float uVeil; uniform float uVignette; uniform float uGrain; uniform float uToe; uniform float uHero;
+    super('GradeEffect', /* glsl */ `uniform float uVeil; uniform float uVignette; uniform float uGrain; uniform float uToe; uniform float uHero; uniform float uGlow;
       ${common}
       float h12(vec2 p){ vec3 q = fract(vec3(p.xyx) * 0.1031); q += dot(q, q.yzx + 33.33); return fract((q.x + q.y) * q.z); }
       void mainImage(const in vec4 inputColor, const in vec2 uv, out vec4 outputColor){
@@ -333,6 +335,15 @@ export class GradeEffect extends Effect {
         c *= mix(1.0, sst(0.85, 0.15, length(d)), uVignette);
         float g = h12(gl_FragCoord.xy + fract(time * 13.7) * 977.0) - 0.5;
         c += g * uGrain * (0.35 + 0.65 * sqrt(max(l, 0.0))) * (1.0 - l * 0.6);
+        // a heavenly glow (the sky island): a soft warm lift that gathers toward the top of the frame and in the lights, with
+        // a faint cool shadow, all in display space so it costs nothing extra
+        if (uGlow > 0.0001) {
+          float top = 1.0 - uv.y;
+          vec3 warm = vec3(1.0, 0.92, 0.78);
+          c += (1.0 - c) * warm * uGlow * (0.006 + 0.03 * pow(top, 2.0));
+          c += warm * uGlow * 0.03 * sst(0.55, 1.0, l) * (0.6 + 0.4 * top);
+          c = mix(c, c * vec3(0.96, 0.985, 1.03), uGlow * (1.0 - sst(0.0, 0.35, l)) * 0.35);
+        }
         c = mix(c, vec3(1.0, 0.985, 0.955), uVeil);
         // the opening look (dark, monochrome), eased out by scroll: the same grayscale / brightness / contrast the CSS filter
         // used to apply on top of the canvas, done here in display (gamma) space so it costs nothing extra on the browser side
@@ -345,7 +356,7 @@ export class GradeEffect extends Effect {
         }
         outputColor = vec4(c, inputColor.a);
       }`, {
-      uniforms: new Map([['uVeil', new THREE.Uniform(0)], ['uVignette', new THREE.Uniform(0.25)], ['uGrain', new THREE.Uniform(0.03)], ['uToe', new THREE.Uniform(0.2)], ['uHero', new THREE.Uniform(0)]]),
+      uniforms: new Map([['uVeil', new THREE.Uniform(0)], ['uVignette', new THREE.Uniform(0.25)], ['uGrain', new THREE.Uniform(0.03)], ['uToe', new THREE.Uniform(0.2)], ['uHero', new THREE.Uniform(0)], ['uGlow', new THREE.Uniform(0)]]),
     })
   }
 }

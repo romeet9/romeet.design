@@ -52,6 +52,84 @@ function edgeTexture() {
   })
 }
 
+// ---- paper texture -------------------------------------------------------------------------------------------------------
+// The pages are unlit (the boards keep their own colours), so the paper's surface is added in the shader on top of the board
+// image: a tileable fibre / tooth texture (`paperGrain`: R = fibre height, G = slow tonal mottle) drives (1) fibre contrast,
+// (2) "tooth": the height's gradient against a raking light, which is what makes real paper catch light, and (3) a faint
+// cloudy mottle. It multiplies the colour, so dark boards stay dark and the light ones show the paper. One tile = 25 mm of paper.
+const GRAIN_TILE = 0.025 // metres of paper per grain tile
+function paperGrain() {
+  const N = 512
+  const cv = document.createElement('canvas')
+  cv.width = cv.height = N
+  const c = cv.getContext('2d')
+  const r = rng(41)
+  c.fillStyle = '#808080'
+  c.fillRect(0, 0, N, N)
+  // fine pulp noise
+  const img = c.getImageData(0, 0, N, N)
+  for (let i = 0; i < N * N; i++) {
+    const v = 128 + (r() - 0.5) * 46
+    img.data[i * 4] = img.data[i * 4 + 1] = img.data[i * 4 + 2] = v
+  }
+  c.putImageData(img, 0, 0)
+  // fibres: short, slightly curved strokes, light and dark, drawn wrapped so the tile is seamless
+  c.lineCap = 'round'
+  for (let i = 0; i < 2600; i++) {
+    const x = r() * N, y = r() * N, a = r() * Math.PI, len = 5 + r() * 20, bend = (r() - 0.5) * 6
+    const light = r() > 0.5
+    c.strokeStyle = light ? `rgba(255,255,255,${0.1 + r() * 0.16})` : `rgba(0,0,0,${0.08 + r() * 0.14})`
+    c.lineWidth = 0.5 + r() * 0.9
+    for (const ox of [-N, 0, N]) for (const oy of [-N, 0, N]) {
+      c.beginPath()
+      c.moveTo(x + ox, y + oy)
+      c.quadraticCurveTo(x + ox + Math.cos(a) * len * 0.5 + bend, y + oy + Math.sin(a) * len * 0.5 + bend, x + ox + Math.cos(a) * len, y + oy + Math.sin(a) * len)
+      c.stroke()
+    }
+  }
+  // mottle in G: periodic value noise (cloudiness of the sheet formation)
+  const G = 8
+  const grid = Array.from({ length: G * G }, () => r())
+  const px = c.getImageData(0, 0, N, N)
+  for (let y = 0; y < N; y++) for (let x = 0; x < N; x++) {
+    const fx = (x / N) * G, fy = (y / N) * G
+    const x0 = Math.floor(fx), y0 = Math.floor(fy), tx = fx - x0, ty = fy - y0
+    const sx = tx * tx * (3 - 2 * tx), sy = ty * ty * (3 - 2 * ty)
+    const g = (i, j) => grid[((j % G) * G) + (i % G)]
+    const v = (g(x0, y0) * (1 - sx) + g(x0 + 1, y0) * sx) * (1 - sy) + (g(x0, y0 + 1) * (1 - sx) + g(x0 + 1, y0 + 1) * sx) * sy
+    px.data[(y * N + x) * 4 + 1] = Math.round(v * 255)
+  }
+  c.putImageData(px, 0, 0)
+  const tex = new THREE.CanvasTexture(cv)
+  tex.wrapS = tex.wrapT = THREE.RepeatWrapping
+  tex.colorSpace = THREE.NoColorSpace
+  tex.anisotropy = 8
+  tex.generateMipmaps = true
+  tex.minFilter = THREE.LinearMipmapLinearFilter
+  return tex
+}
+
+// adds the paper surface to a (basic) page material; the uniforms are shared by all pages. Tunables: window.__paper = { fibre, tooth, mottle }
+function paperSurface(mat, grain, rep) {
+  const u = { uGrain: { value: grain }, uRep: { value: new THREE.Vector2(rep[0], rep[1]) }, uFibre: { value: 0.7 }, uTooth: { value: 5.5 }, uMottle: { value: 0.18 } }
+  mat.userData.paper = u
+  mat.onBeforeCompile = (sh) => {
+    Object.assign(sh.uniforms, u)
+    sh.fragmentShader = sh.fragmentShader
+      .replace('void main() {', 'uniform sampler2D uGrain; uniform vec2 uRep; uniform float uFibre; uniform float uTooth; uniform float uMottle;\nvoid main() {')
+      .replace('#include <map_fragment>', `#include <map_fragment>
+        vec2 gUv = vMapUv * uRep;
+        float g0 = texture2D(uGrain, gUv).r;
+        float gx = texture2D(uGrain, gUv + vec2(0.0019, 0.0)).r - g0;
+        float gy = texture2D(uGrain, gUv + vec2(0.0, 0.0019)).r - g0;
+        float tooth = (-0.6 * gx + 0.8 * gy) * uTooth * 9.0;
+        float mottle = (texture2D(uGrain, vMapUv * uRep * 0.11).g - 0.5) * uMottle;
+        diffuseColor.rgb *= 1.0 + tooth + (g0 - 0.5) * uFibre + mottle;`)
+  }
+  mat.customProgramCacheKey = () => 'book-paper'
+  return mat
+}
+
 // vertex colours: a soft shadow in the gutter and a slight fall-off toward the fore-edge. `d` maps a vertex x to its distance from the spine.
 const shadePage = (g, d) => {
   const pos = g.attributes.position
@@ -104,7 +182,9 @@ export default function OpenBook({ m, x0 = 0, y0, z0 }) {
   const mats = useMemo(() => {
     // The pages are UNLIT (MeshBasicMaterial): the boards show their own colours and contrast, whatever the hall lights do.
     // `PAPER_K` is the one brightness knob (the hall's exposure multiplies it; window.__bookEm overrides it while tuning).
-    const paper = (map, extra) => new THREE.MeshBasicMaterial({ map, vertexColors: true, color: new THREE.Color(PAPER_K, PAPER_K, PAPER_K), ...extra })
+    const grain = paperGrain()
+    const rep = [(W - PAD) / GRAIN_TILE, ((W - PAD) * ASPECT_IMG) / GRAIN_TILE]
+    const paper = (map, extra) => paperSurface(new THREE.MeshBasicMaterial({ map, vertexColors: true, color: new THREE.Color(PAPER_K, PAPER_K, PAPER_K), ...extra }), grain, rep)
     const edge = edgeTexture()
     // gold leaf for the cover: the hall's own gilt is a pure metal, which reflects nothing here (the environment is almost black)
     // and so reads as brown paint; this one keeps some metal glint and a faint warm self-light so it stays gold at any angle
@@ -247,6 +327,7 @@ export default function OpenBook({ m, x0 = 0, y0, z0 }) {
       lf.position.z = lerp(ZTOP - k * STEP, ZLOW + k * STEP, f) + Math.sin(Math.PI * f) * 0.012
     }
 
+    if (window.__paper) for (const m of [mats.lining, ...mats.front, ...mats.back]) { const q = m.userData.paper; if (q) { q.uFibre.value = window.__paper.fibre ?? q.uFibre.value; q.uTooth.value = window.__paper.tooth ?? q.uTooth.value; q.uMottle.value = window.__paper.mottle ?? q.uMottle.value } }
     if (!exiting) {
       const em = window.__bookEm ?? PAPER_K
       mats.lining.color.setRGB(em * PAPER_TINT[0], em * PAPER_TINT[1], em * PAPER_TINT[2])

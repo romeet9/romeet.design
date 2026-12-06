@@ -613,7 +613,7 @@ export function createEngine(ctx, { beats, dest = ctx.destination } = {}) {
       if (dist < 2) {
         st.speed += (dist / Math.max(f.dt, 0.001) - st.speed) * 0.2
         const surface = f.p >= B.SWAP ? 'marble' : f.p >= B.WALK_END ? 'stone' : 'asphalt'
-        if (st.speed > 0.25) st.acc += dist
+        if (st.speed > 0.25 && f.p < B.HALL_END + 0.002) st.acc += dist // no footsteps once the box takes over (the camera is carried, not walking)
         else st.acc = Math.min(st.acc, SURFACES[surface].stride * 0.4)
         if (st.acc >= SURFACES[surface].stride && t - st.lastStep > 0.17) {
           st.acc = 0

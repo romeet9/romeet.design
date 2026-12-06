@@ -11,11 +11,11 @@ export const ORDER = ['high', 'medium', 'low']
 
 export const TIERS = {
   // the full look (what the page always used to be)
-  high: { dpr: [1, 1.2], shadow: 2048, ao: 'low', aoHalf: true, volume: true, bloomRes: 0.5, bloomLevels: 8, smaa: true, edgeBlur: true },
+  high: { dpr: [1, 1.2], shadow: 2048, ao: 'low', aoHalf: true, volume: true, bloomRes: 0.5, bloomLevels: 8, smaa: true, edgeBlur: true, shreds: 700, dust: 90 },
   // no sharpness change, but a cheaper AO, a smaller shadow map and a lighter bloom
-  medium: { dpr: 1, shadow: 1024, ao: 'performance', aoHalf: true, volume: true, bloomRes: 0.35, bloomLevels: 6, smaa: true, edgeBlur: true },
+  medium: { dpr: 1, shadow: 1024, ao: 'performance', aoHalf: true, volume: true, bloomRes: 0.35, bloomLevels: 6, smaa: true, edgeBlur: true, shreds: 450, dust: 60 },
   // weak GPUs and phones: no AO, no haze pass, a small bloom, no SMAA, and a lower render resolution
-  low: { dpr: 0.75, shadow: 1024, ao: null, aoHalf: true, volume: false, bloomRes: 0.25, bloomLevels: 4, smaa: false },
+  low: { dpr: 0.75, shadow: 1024, ao: null, aoHalf: true, volume: false, bloomRes: 0.25, bloomLevels: 4, smaa: false, shreds: 260, dust: 40 },
 }
 
 const KEY = 'park:quality'

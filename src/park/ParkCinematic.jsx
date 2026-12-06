@@ -10,7 +10,8 @@ import Road from './Road'
 import Ground from './Ground'
 import Building from './BuildingCinematic'
 import Street from './Street'
-import CameraRig, { BEAT, SCROLL_HEIGHT, START } from './CameraRig'
+import { chapter } from './islandPath'
+import CameraRig, { BEAT, SCROLL_HEIGHT, START, USE_SUBWAY, USE_ISLAND } from './CameraRig'
 import Interior, { INTERIOR_HDRI } from './InteriorCinematicV2'
 import { timeline } from './timeline'
 import Wordmark from './Wordmark.jsx'
@@ -120,22 +121,31 @@ function SkyEnvironment() {
 
 // Only one world is ever drawn: the park until peak white, then the banking hall. The swap also trades
 // the scene's background / environment / fog, and restores them when scrolling back out.
-function WorldSwap({ outdoor, indoor, station }) {
+function WorldSwap({ outdoor, indoor, station, vortex }) {
   const scene = useThree((s) => s.scene)
   const env = useLoader(HDRLoader, INTERIOR_HDRI)
   const saved = useRef(null)
   const inside = useMemo(() => {
     env.mapping = THREE.EquirectangularReflectionMapping
-    return { bg: new THREE.Color('#010101'), fog: new THREE.FogExp2('#030303', 0.01) }
+    return { bg: new THREE.Color('#010101'), vbg: new THREE.Color('#06150f'), sky: new THREE.Color('#9db9d8'), fog: new THREE.FogExp2('#030303', 0.01) }
   }, [env])
   useFrame(() => {
     const isIn = timeline.interior
     const onPlatform = isIn && timeline.station
-    volume.mode = isIn ? (onPlatform ? 3 : 2) : timeline.glow > 0 ? 1 : 0
+    const inVortex = isIn && timeline.vortex
+    volume.mode = inVortex ? 0 : isIn ? (onPlatform ? 3 : 2) : timeline.glow > 0 ? 1 : 0
     if (outdoor.current) outdoor.current.visible = !isIn
-    if (indoor.current) indoor.current.visible = isIn && !onPlatform
+    if (indoor.current) indoor.current.visible = isIn && !onPlatform && !inVortex
     if (station.current) station.current.visible = onPlatform
-    if (isIn) scene.environmentIntensity = onPlatform ? 0.012 : 0.008 // the platform keeps the hall's whisper of environment
+    if (vortex.current) vortex.current.visible = inVortex
+    const island = USE_ISLAND && inVortex
+    if (isIn) scene.environmentIntensity = island ? SKY_ENV * 0.9 : onPlatform ? 0.012 : 0.008 // the platform keeps the hall's whisper of environment
+    if (isIn && saved.current) {
+      scene.background = inVortex ? (island ? inside.sky : inside.vbg) : inside.bg
+      scene.environment = island ? saved.current.env : env
+      scene.environmentRotation.set(0, island ? ENV_ROT[1] : 0, 0)
+      scene.fog = island ? null : inside.fog
+    }
     if (isIn && !saved.current) {
       saved.current = { bg: scene.background, env: scene.environment, fog: scene.fog, ei: scene.environmentIntensity, er: scene.environmentRotation.clone() }
       scene.background = inside.bg
@@ -165,7 +175,8 @@ function HallGate() {
   useFrame(() => {
     if (!on && timeline.p >= HALL_MOUNT_AT) {
       setOn(true)
-      loadStation() // fetch the subway chunk early (network only; it is built later, in the white-out)
+      if (USE_SUBWAY) loadStation() // fetch the subway chunk early (network only; it is built later, in the white-out)
+      else loadVortex() // the whirlpool chunk (small, no network assets) is fetched with the hall
     }
   })
   return on ? (
@@ -184,11 +195,28 @@ const STATION_MOUNT_AT = BEAT.SWAP
 function StationGate() {
   const [on, setOn] = useState(false)
   useFrame(() => {
-    if (!on && timeline.p >= STATION_MOUNT_AT) setOn(true)
+    if (USE_SUBWAY && !on && timeline.p >= STATION_MOUNT_AT) setOn(true)
   })
   return on ? (
     <Suspense fallback={null}>
       <Station />
+    </Suspense>
+  ) : null
+}
+
+// The whirlpool is the story's last world. Its textures and shaders are built when the box starts to open, then it is
+// drawn only after the white-out that follows the dive.
+const loadVortex = () => (USE_ISLAND ? import('./Island') : import('./Vortex'))
+const VortexWorld = lazy(loadVortex)
+function VortexGate() {
+  const cfg = useCfg()
+  const [on, setOn] = useState(false)
+  useFrame(() => {
+    if (!USE_SUBWAY && !on && timeline.p >= BEAT.HALL_END + 0.55 * (BEAT.BOOK_OPEN_START - BEAT.HALL_END)) setOn(true)
+  })
+  return on ? (
+    <Suspense fallback={null}>
+      <VortexWorld cfg={cfg} />
     </Suspense>
   ) : null
 }
@@ -198,16 +226,20 @@ function Scene() {
   const outdoor = useRef()
   const indoor = useRef()
   const station = useRef()
+  const vortex = useRef()
   return (
     <>
       <SkyEnvironment />
       <fogExp2 attach="fog" args={[FOG, 0.0035]} />
-      <WorldSwap outdoor={outdoor} indoor={indoor} station={station} />
+      <WorldSwap outdoor={outdoor} indoor={indoor} station={station} vortex={vortex} />
       <group ref={indoor} visible={false}>
         <HallGate />
       </group>
       <group ref={station} visible={false}>
         <StationGate />
+      </group>
+      <group ref={vortex} visible={false}>
+        <VortexGate />
       </group>
       <group ref={outdoor}>
       <Sun size={cfg.shadow} />
@@ -226,13 +258,13 @@ function Scene() {
 // window patches and the book in the hall, and a swelling white-out at the threshold.
 function GradeDriver({ fx }) {
   const camera = useThree((s) => s.camera)
-  const motion = useRef({ prev: null, speed: 0, amt: 0 })
+  const motion = useRef({ prev: null, speed: 0, amt: 0, glow: 0 })
   useFrame((_, dt) => {
     const { bloom, exposure, grade } = fx
     // peripheral motion blur follows how fast the camera is really moving (a jump, like the world swap, is ignored)
     const m = motion.current
     const pos = camera.position
-    const world = timeline.interior ? (timeline.station ? 2 : 1) : 0
+    const world = timeline.interior ? (timeline.vortex ? 3 : timeline.station ? 2 : 1) : 0
     if (m.interior !== world) { m.prev = null; m.interior = world } // the world swap moves the camera: not motion
     if (m.prev && dt > 0) {
       const v = Math.min(8, Math.hypot(pos.x - m.prev.x, pos.y - m.prev.y, pos.z - m.prev.z) / dt)
@@ -245,16 +277,19 @@ function GradeDriver({ fx }) {
     fx.edge.uniforms.get('uAmount').value = HQ ? 0 : m.amt
     const e = timeline.exposure
     const inside = timeline.interior
+    const isl = USE_ISLAND && timeline.vortex ? 1 : 0
+    m.glow += (isl - m.glow) * (1 - Math.exp(-dt / 0.6)) // the heavenly glow fades in with the island
     const swell = inside ? 0 : sstep(0.2, 1, timeline.flash)
     exposure.uniforms.get('uExposure').value = e
     if (bloom.current) {
       const b = bloom.current
-      b.intensity = (inside ? 0.55 : 0.38) + 2.2 * swell
-      b.luminanceMaterial.threshold = ((inside ? 0.95 : 0.95) * (1 - 0.7 * swell)) / e
+      b.intensity = (inside ? 0.55 : 0.38) + 0.2 * m.glow + 2.2 * swell
+      b.luminanceMaterial.threshold = ((inside ? 0.95 : 0.95) * (1 - 0.7 * swell) * (1 - 0.08 * m.glow)) / e
     }
     const g = grade.uniforms
     g.get('uVeil').value = timeline.veil
-    g.get('uVignette').value = inside ? 0.55 : 0.22
+    g.get('uGlow').value = m.glow * (1 - 0.65 * (isl ? chapter(timeline.vortexU).lean : 0)) * (1 - Math.min(1, timeline.veil * 1.5)) // eases off while you read, so the case studies stay crisp
+    g.get('uVignette').value = inside ? 0.55 - 0.4 * m.glow : 0.22
     g.get('uGrain').value = window.__parkNoGrain ? 0 : inside ? 0.045 : 0.03 // the pre-render adds grain in CSS instead (it compresses far better)
     g.get('uToe').value = inside ? 0.45 : 0.22
     g.get('uHero').value = HQ ? 0 : hero.v // the opening dark / monochrome look, eased out by scroll (the pre-rendered film is graded by its player instead)

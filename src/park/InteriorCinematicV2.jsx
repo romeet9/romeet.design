@@ -1,12 +1,12 @@
-import { useMemo, useRef } from 'react'
+import { lazy, Suspense, useMemo, useRef } from 'react'
 import { useFrame } from '@react-three/fiber'
 import * as THREE from 'three'
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js'
 import { RectAreaLightUniformsLib } from 'three/examples/jsm/lights/RectAreaLightUniformsLib.js'
 import { BASE, usePBR, meterBox, canvasTexture, speckle } from './assets'
 import { flutedShaft, capitalGeometry, baseGeometry } from './BuildingCinematic'
-import OpenBook from './OpenBook'
-import { bookLife } from './bookLife'
+import { boxGlow } from './boxLife'
+const SecretBox = lazy(() => import('./SecretBox'))
 import { rng } from './rand'
 import { volume, SUN_E, GLASS_T, BOOK_E } from './cinema'
 import { timeline } from './timeline'
@@ -747,9 +747,8 @@ function Oculus() {
   const spot = useRef()
   // while the book is lifted to be read the shaft fades (the pages carry their own light; the shaft would burn out the half under it)
   useFrame(() => {
-    const t = bookLife(window.__bookC ?? timeline.bookC)
-    const sm = (a, b) => { const x = Math.min(1, Math.max(0, (t - a) / (b - a))); return x * x * (3 - 2 * x) }
-    if (spot.current) spot.current.intensity = BOOK_SPOT_I * (1 - 0.55 * sm(0, 0.12) - 0.33 * sm(0.12, 0.24))
+    // the shaft yields to the light coming out of the opened box
+    if (spot.current) spot.current.intensity = BOOK_SPOT_I * (1 - 0.7 * boxGlow(window.__boxC ?? timeline.bookC))
   })
   return (
     <group>
@@ -844,7 +843,7 @@ function HallVolume() {
   return null
 }
 
-// ---------------- the levitating notebook (OpenBook.jsx: it opens, and the Weft case study is written onto its pages) ----------------
+// ---------------- the levitating Box of Secrets (SecretBox.jsx: its lid opens on scroll and the camera is sucked in; boxLife.js) ----------------
 function BookShrine({ m }) {
   return (
     <group>
@@ -858,7 +857,9 @@ function BookShrine({ m }) {
       <mesh position={[0, 0.12, HALL.bookZ]} material={m.blackMarble} castShadow receiveShadow>
         <cylinderGeometry args={[0.52, 0.55, 0.08, 64]} />
       </mesh>
-      <OpenBook m={m} y0={HALL.bookY} z0={HALL.bookZ} />
+      <Suspense fallback={null}>
+        <SecretBox y0={HALL.bookY - 0.1} z0={HALL.bookZ} />
+      </Suspense>
     </group>
   )
 }
