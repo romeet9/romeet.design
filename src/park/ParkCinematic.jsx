@@ -11,17 +11,17 @@ import Ground from './Ground'
 import Building from './BuildingCinematic'
 import Street from './Street'
 import { chapter } from './islandPath'
-import CameraRig, { BEAT, SCROLL_HEIGHT, START, USE_SUBWAY, USE_ISLAND } from './CameraRig'
+import CameraRig, { BEAT, SCROLL_HEIGHT, START, USE_SUBWAY, USE_ISLAND, STOP_AT_BOX } from './CameraRig'
 import Interior, { INTERIOR_HDRI } from './InteriorCinematicV2'
 import { timeline } from './timeline'
-import Wordmark from './Wordmark.jsx'
-import HallText from './HallText.jsx'
 import { useHeroScroll, hero } from './heroScroll.js'
 import { useQuality, stepDown } from './quality.js'
 import { sfx } from './sound.js'
 import SoundToggle from './SoundToggle.jsx'
 import CaseCue from './CaseCue.jsx'
+import HoldRing from './HoldRing.jsx'
 import { SUN_E, SKY_ENV, VolumeEffect, ExposureEffect, GradeEffect, EdgeBlurEffect, clipSun, volume } from './cinema'
+import { hold } from './holdLife'
 
 const DEG = Math.PI / 180
 
@@ -139,7 +139,7 @@ function WorldSwap({ outdoor, indoor, station, vortex }) {
     if (station.current) station.current.visible = onPlatform
     if (vortex.current) vortex.current.visible = inVortex
     const island = USE_ISLAND && inVortex
-    if (isIn) scene.environmentIntensity = island ? SKY_ENV * 0.9 : onPlatform ? 0.012 : 0.008 // the platform keeps the hall's whisper of environment
+    if (isIn) scene.environmentIntensity = island ? SKY_ENV * 0.8 : onPlatform ? 0.012 : 0.008 // the platform keeps the hall's whisper of environment
     if (isIn && saved.current) {
       scene.background = inVortex ? (island ? inside.sky : inside.vbg) : inside.bg
       scene.environment = island ? saved.current.env : env
@@ -167,17 +167,33 @@ function WorldSwap({ outdoor, indoor, station, vortex }) {
   return null
 }
 
-// The banking hall is only mounted once you're near the doors (and stays mounted after), so its textures,
-// lights and shadow map cost nothing while you're in the park. Its own Suspense keeps the park drawing while it loads.
-const HALL_MOUNT_AT = BEAT.DOOR_OPEN_START - 0.06
+// The banking hall is built in the background right after the park has loaded, while the visitor is still standing at
+// the kerb, instead of when they reach the bank steps: building it (textures drawn on canvases, materials, geometry)
+// takes a few hundred ms of main-thread time, and doing that on the first step froze the climb. It stays hidden (an
+// invisible group costs no draw calls, lights or shadow passes) until the swap at the white-out, where its shaders compile.
+const HALL_MOUNT_AT = BEAT.DOOR_OPEN_START - 0.06 // the latest it may wait (if the idle mount below never fired)
 function HallGate() {
   const [on, setOn] = useState(false)
+  const st = useRef({ readyAt: 0, idle: 0, asked: false })
+  const mount = () => {
+    setOn(true)
+    if (USE_SUBWAY) loadStation() // fetch the subway chunk early (network only; it is built later, in the white-out)
+    else if (!STOP_AT_BOX) loadVortex() // the whirlpool chunk (small, no network assets) is fetched with the hall
+  }
+  useEffect(() => () => st.current.idle && window.cancelIdleCallback?.(st.current.idle), [])
   useFrame(() => {
-    if (!on && timeline.p >= HALL_MOUNT_AT) {
-      setOn(true)
-      if (USE_SUBWAY) loadStation() // fetch the subway chunk early (network only; it is built later, in the white-out)
-      else loadVortex() // the whirlpool chunk (small, no network assets) is fetched with the hall
-    }
+    if (on) return
+    if (timeline.p >= HALL_MOUNT_AT) return mount()
+    const s = st.current
+    if (s.asked) return
+    // read the loader's state without subscribing (a subscription re-rendered this gate while the hall was rendering)
+    const { active, progress } = useProgress.getState()
+    if (active || progress < 100) return void (s.readyAt = 0)
+    if (!s.readyAt) s.readyAt = performance.now()
+    // a moment after the loader clears, in an idle slot, so the opening frame has settled first
+    if (performance.now() - s.readyAt < 1200) return
+    s.asked = true
+    s.idle = window.requestIdleCallback ? window.requestIdleCallback(mount, { timeout: 1500 }) : (setTimeout(mount, 0), 0)
   })
   return on ? (
     <Suspense fallback={null}>
@@ -212,7 +228,7 @@ function VortexGate() {
   const cfg = useCfg()
   const [on, setOn] = useState(false)
   useFrame(() => {
-    if (!USE_SUBWAY && !on && timeline.p >= BEAT.HALL_END + 0.55 * (BEAT.BOOK_OPEN_START - BEAT.HALL_END)) setOn(true)
+    if (!STOP_AT_BOX && !USE_SUBWAY && !on && timeline.p >= BEAT.HALL_END + 0.55 * (BEAT.BOOK_OPEN_START - BEAT.HALL_END)) setOn(true)
   })
   return on ? (
     <Suspense fallback={null}>
@@ -223,6 +239,8 @@ function VortexGate() {
 
 function Scene() {
   const cfg = useCfg()
+  const three = useThree()
+  if (import.meta.env.DEV) window.__park = three // dev: inspect the renderer / scene from the console
   const outdoor = useRef()
   const indoor = useRef()
   const station = useRef()
@@ -258,6 +276,7 @@ function Scene() {
 // window patches and the book in the hall, and a swelling white-out at the threshold.
 function GradeDriver({ fx }) {
   const camera = useThree((s) => s.camera)
+  const size = useThree((s) => s.size)
   const motion = useRef({ prev: null, speed: 0, amt: 0, glow: 0 })
   useFrame((_, dt) => {
     const { bloom, exposure, grade } = fx
@@ -289,8 +308,12 @@ function GradeDriver({ fx }) {
     const g = grade.uniforms
     g.get('uVeil').value = timeline.veil
     g.get('uGlow').value = m.glow * (1 - 0.65 * (isl ? chapter(timeline.vortexU).lean : 0)) * (1 - Math.min(1, timeline.veil * 1.5)) // eases off while you read, so the case studies stay crisp
-    g.get('uVignette').value = inside ? 0.55 - 0.4 * m.glow : 0.22
-    g.get('uGrain').value = window.__parkNoGrain ? 0 : inside ? 0.045 : 0.03 // the pre-render adds grain in CSS instead (it compresses far better)
+    g.get('uVignette').value = inside ? Math.min(0.92, 0.55 - 0.12 * m.glow + 0.35 * timeline.red) : 0.22 // the island keeps most of the hall's vignette
+    g.get('uIsland').value = m.glow
+    g.get('uRed').value = timeline.red * (0.93 + 0.07 * Math.sin(performance.now() * 0.0028)) // a slow pulse under the red
+    const ik = (import.meta.env.DEV && window.__islK) || null // dev: window.__islK = [desat, warmth, contrast] tunes the island grade live
+    g.get('uIsK').value.set(ik ? ik[0] : 0.5, ik ? ik[1] : 0.85, ik ? ik[2] : 0.22)
+    g.get('uGrain').value = window.__parkNoGrain ? 0 : inside ? 0.016 : 0.03 // the dark hall showed the grain as noise: a fine, faint film grain there // the pre-render adds grain in CSS instead (it compresses far better)
     g.get('uToe').value = inside ? 0.45 : 0.22
     g.get('uHero').value = HQ ? 0 : hero.v // the opening dark / monochrome look, eased out by scroll (the pre-rendered film is graded by its player instead)
   })
@@ -328,7 +351,7 @@ function Effects() {
   if (cfg.smaa) passes.push(<SMAA key="smaa" />)
   return (
     <>
-      <EffectComposer multisampling={0} resolutionScale={1}>
+      <EffectComposer ref={(c) => { if (import.meta.env.DEV) window.__composer = c }} multisampling={0} resolutionScale={1}>
         {passes}
       </EffectComposer>
       <GradeDriver fx={fx} />
@@ -425,7 +448,6 @@ function Loader() {
   }, [active, progress])
   return (
     <div className={'park-loader' + (done ? ' is-done' : '')} aria-hidden={done}>
-      <span>Heading to the bank… {Math.round(progress)}%</span>
     </div>
   )
 }
@@ -520,11 +542,9 @@ export default function Park() {
         </Canvas>
         <div className="story-vignette" aria-hidden="true" />
       </div>
-      <Wordmark ready={ready} onShow={(d) => sfx.smudgeIn(d)} onHide={() => sfx.smudgeOut()} />
-      <HallText />
       <CaseCue />
+      {STOP_AT_BOX && !HQ && <HoldRing />}
       {!HQ && <SoundToggle />}
-      <ScrollHint />
       <Loader />
     </>
   )

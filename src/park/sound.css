@@ -3,7 +3,7 @@
   height: 38px; padding: 0 14px 0 12px; border-radius: 19px; cursor: pointer;
   color: rgba(255,255,255,.92); background: rgba(10,10,10,.42); border: 1px solid rgba(255,255,255,.22);
   -webkit-backdrop-filter: blur(10px); backdrop-filter: blur(10px);
-  font: 500 11px/1 system-ui, -apple-system, 'Segoe UI', sans-serif; letter-spacing: .08em; text-transform: uppercase;
+  font: 500 11px/1 'Google Sans Flex', sans-serif; letter-spacing: .08em; text-transform: uppercase;
   transition: background .2s ease, border-color .2s ease;
 }
 .park-sound:hover { background: rgba(10,10,10,.6); border-color: rgba(255,255,255,.4); }

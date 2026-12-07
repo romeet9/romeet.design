@@ -14,5 +14,10 @@ export const timeline = {
   vortex: false, // true once the Box of Secrets has swallowed you: the whirlpool replaces the hall (interior stays true)
   vortexV: 0, //   0..1 along the whirlpool's path (page shredding, then the spiral descent; flat while a chit is held)
   vortexU: 0, //   0..1 of the whirlpool's scroll (includes the holds); chitHold(i, u) in vortexPath.js
+  hallOut: 0, //  0..1: the hall's silhouette goes out to black and its meshes are hidden (holdLife.js)
+  bd: 0, //       0..1: the red space behind the box comes in (holdLife.js)
+  void: 0, //     0..1: the hall is drawn away into the pull after the keys are in (holdLife.js); 1 = gone
+  pull: 0, //     0..1: the black-hole pull on the background while the box is held (holdLife.js)
+  red: 0, //      0..1: hold on the box (holdLife.js): the hall shakes and its warm lights turn red
   bookC: 0, //    the book chapter, 0..1 (progress between BEAT.HALL_END and BEAT.BOOK_OPEN_START): the notebook opens and the case study is written (bookLife.js)
 }

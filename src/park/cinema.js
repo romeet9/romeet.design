@@ -13,7 +13,7 @@ export const GLASS_T = 0.38 // transmittance of the hall's dusty leaded glass
 export const STATION_EXPOSURE = 6.2 // the subway platform shares the hall's dark-adapted exposure (= HALL_EXPOSURE) so the two read as one place
 export const HALL_EXPOSURE = 6.2 // the dark-adapted eye (raised from 4.2 so the whole hall reads while you look around) in the hall, relative to daylight
 export const VORTEX_EXPOSURE = 1.25 // the whirlpool is lit by its own embers and the note's fire, not by the hall's sun
-export const ISLAND_EXPOSURE = 1.0 // the sky island is in full daylight, like the park
+export const ISLAND_EXPOSURE = 0.95 // the sky island is in full daylight, like the park
 export const BOOK_E = 11 // oculus sun on the book cover: the brightest thing in the hall
 
 // Shared state the scene writes and the post effects read every frame (all in metres, world space).
@@ -156,7 +156,7 @@ vec3 stationFix(vec3 p, vec3 rd){
 vec3 bookSample(vec3 p, vec3 rd){
   float h = uBookTop.y - p.y;
   float r = length(p.xz - uBookTop.xz);
-  float R = max(0.022 * h, 0.04);
+  float R = max(0.046 * h, 0.04);
   float cone = sst(R, R * 0.35, r);
   // the levitating book shadows the beam below it
   cone *= mix(1.0, sst(0.1, 0.2, r), step(p.y, uBookY - 0.03));
@@ -216,7 +216,7 @@ void mainImage(const in vec4 inputColor, const in vec2 uv, const in float depth,
       for (int i = 0; i < 26; i++) acc += sunSample(ro + rd * (tt.x + (float(i) + j) * dt), rd);
       acc *= dt;
     }
-    vec2 tb = slab(ro, rd, vec3(uBookTop.x - 0.6, 0.0, uBookTop.z - 0.6), vec3(uBookTop.x + 0.6, uBookTop.y, uBookTop.z + 0.6));
+    vec2 tb = slab(ro, rd, vec3(uBookTop.x - 1.1, 0.0, uBookTop.z - 1.1), vec3(uBookTop.x + 1.1, uBookTop.y, uBookTop.z + 1.1));
     tb.x = max(tb.x, 0.0); tb.y = min(tb.y, dist);
     if (tb.y > tb.x) {
       float dt = (tb.y - tb.x) / 20.0;
@@ -318,11 +318,15 @@ export class EdgeBlurEffect extends Effect {
   }
 }
 
+// Hold on the box: everything except the box and its red ray is pulled towards the box like matter falling into a black hole.
+// A radial zoom blur toward the box's screen position that samples from ever farther out (the picture shrinks into the hole and
+// streaks), with a faint swirl and a darkening towards the rim. The box and the vertical column of the ray are masked out so they
+// stay sharp and untouched. Own pass (it samples the linear HDR buffer); nothing at all while uAmt is 0.
 // Display-referred finish: a gentle filmic toe (AgX lifts its blacks), warm halation tint in the
 // highlights, optical vignette, luminance-weighted film grain, and the white veil at peak white.
 export class GradeEffect extends Effect {
   constructor() {
-    super('GradeEffect', /* glsl */ `uniform float uVeil; uniform float uVignette; uniform float uGrain; uniform float uToe; uniform float uHero; uniform float uGlow;
+    super('GradeEffect', /* glsl */ `uniform float uVeil; uniform float uVignette; uniform float uGrain; uniform float uToe; uniform float uHero; uniform float uGlow; uniform float uIsland; uniform vec3 uIsK; uniform float uRed;
       ${common}
       float h12(vec2 p){ vec3 q = fract(vec3(p.xyx) * 0.1031); q += dot(q, q.yzx + 33.33); return fract((q.x + q.y) * q.z); }
       void mainImage(const in vec4 inputColor, const in vec2 uv, out vec4 outputColor){
@@ -330,11 +334,27 @@ export class GradeEffect extends Effect {
         // deepen the toe: AgX maps near-black too high for a cinematic night interior
         c = mix(c, c * c * (3.0 - 2.0 * c) * 0.9 + c * 0.1, uToe);
         float l = dot(c, vec3(0.2126, 0.7152, 0.0722));
+        // the sky island wears the hall's grade so the two read as one film: the sky's blues and the greens sit closer to the hall's
+        // umber / gilt palette (a partial desaturation), the shadows go warm instead of cool, the highlights amber, and a little more
+        // contrast gives the same deep-shadow, pools-of-light weight. Colour and tone only: nothing in the scene changes.
+        if (uIsland > 0.0001) {
+          c = mix(vec3(l), c, 1.0 - uIsK.x * uIsland);
+          c *= mix(vec3(1.0), mix(vec3(1.0, 1.0, 1.0) + vec3(0.06, -0.005, -0.09) * uIsK.y, vec3(1.0) + vec3(0.14, 0.0, -0.2) * uIsK.y, sst(0.2, 0.8, l)), uIsland);
+          c = mix(c, c * c * (3.0 - 2.0 * c), uIsK.z * uIsland);
+          l = dot(c, vec3(0.2126, 0.7152, 0.0722));
+        }
         c = mix(c, c * vec3(1.03, 1.0, 0.95), sst(0.55, 1.0, l)); // warm the highlights like film halation
+        // hold on the box: the amber hall turns red (the real lights are tinted too, see RedLights in the hall); this carries the
+        // emissive windows, gilt and haze with them, keeping the picture's own light and dark
+        if (uRed > 0.0001) {
+          float lr = dot(c, vec3(0.2126, 0.7152, 0.0722));
+          vec3 red = vec3(1.0, 0.13, 0.07) * pow(lr, 0.82) * 1.9 + vec3(0.012, 0.0, 0.0);
+          c = clamp(mix(c, red, 0.84 * uRed), 0.0, 1.0);
+        }
         vec2 d = (uv - 0.5) * vec2(1.0, 0.72);
         c *= mix(1.0, sst(0.85, 0.15, length(d)), uVignette);
         float g = h12(gl_FragCoord.xy + fract(time * 13.7) * 977.0) - 0.5;
-        c += g * uGrain * (0.35 + 0.65 * sqrt(max(l, 0.0))) * (1.0 - l * 0.6);
+        c += g * uGrain * (0.15 + 0.85 * sqrt(max(l, 0.0))) * (1.0 - l * 0.6); // grain lives in the mid-tones, barely in the blacks
         // a heavenly glow (the sky island): a soft warm lift that gathers toward the top of the frame and in the lights, with
         // a faint cool shadow, all in display space so it costs nothing extra
         if (uGlow > 0.0001) {
@@ -342,7 +362,7 @@ export class GradeEffect extends Effect {
           vec3 warm = vec3(1.0, 0.92, 0.78);
           c += (1.0 - c) * warm * uGlow * (0.006 + 0.03 * pow(top, 2.0));
           c += warm * uGlow * 0.03 * sst(0.55, 1.0, l) * (0.6 + 0.4 * top);
-          c = mix(c, c * vec3(0.96, 0.985, 1.03), uGlow * (1.0 - sst(0.0, 0.35, l)) * 0.35);
+          c = mix(c, c * vec3(0.96, 0.985, 1.03), uGlow * (1.0 - uIsland) * (1.0 - sst(0.0, 0.35, l)) * 0.35); // the hall's shadows are warm, so the island's are not tinted cool
         }
         c = mix(c, vec3(1.0, 0.985, 0.955), uVeil);
         // the opening look (dark, monochrome), eased out by scroll: the same grayscale / brightness / contrast the CSS filter
@@ -356,7 +376,7 @@ export class GradeEffect extends Effect {
         }
         outputColor = vec4(c, inputColor.a);
       }`, {
-      uniforms: new Map([['uVeil', new THREE.Uniform(0)], ['uVignette', new THREE.Uniform(0.25)], ['uGrain', new THREE.Uniform(0.03)], ['uToe', new THREE.Uniform(0.2)], ['uHero', new THREE.Uniform(0)], ['uGlow', new THREE.Uniform(0)]]),
+      uniforms: new Map([['uVeil', new THREE.Uniform(0)], ['uVignette', new THREE.Uniform(0.25)], ['uGrain', new THREE.Uniform(0.03)], ['uToe', new THREE.Uniform(0.2)], ['uHero', new THREE.Uniform(0)], ['uGlow', new THREE.Uniform(0)], ['uIsland', new THREE.Uniform(0)], ['uIsK', new THREE.Uniform(new THREE.Vector3(0.5, 0.85, 0.22))], ['uRed', new THREE.Uniform(0)]]),
     })
   }
 }

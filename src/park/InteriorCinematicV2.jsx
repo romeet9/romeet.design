@@ -10,7 +10,9 @@ const SecretBox = lazy(() => import('./SecretBox'))
 import { rng } from './rand'
 import { volume, SUN_E, GLASS_T, BOOK_E } from './cinema'
 import { timeline } from './timeline'
+import { hold } from './holdLife'
 import Stairwell from './Stairwell'
+import { USE_SUBWAY } from './storyFlags'
 
 RectAreaLightUniformsLib.init()
 
@@ -736,7 +738,7 @@ function Daylight() {
 // The oculus: a tight shaft of sun straight down onto the book (warmer and brighter than the windows),
 // pooling on the plinth and dying out within a metre on the floor. The book shadows the plinth softly.
 const OCULUS_Y = HALL.height - 0.1
-const OCULUS_CONE = 0.022 // rad: ~32 cm radius at the book; the plinth below catches a soft ring round the book's shadow
+const OCULUS_CONE = 0.046 // rad: ~65 cm radius at the box, so the whole casket (and its slab) stands in the ray; the pedestal catches a ring round its shadow
 const BOOK_SPOT_I = BOOK_E * (OCULUS_Y - HALL.bookY) ** 2
 function Oculus() {
   const target = useMemo(() => {
@@ -748,10 +750,10 @@ function Oculus() {
   // while the book is lifted to be read the shaft fades (the pages carry their own light; the shaft would burn out the half under it)
   useFrame(() => {
     // the shaft yields to the light coming out of the opened box
-    if (spot.current) spot.current.intensity = BOOK_SPOT_I * (1 - 0.7 * boxGlow(window.__boxC ?? timeline.bookC))
+    if (spot.current) spot.current.intensity = BOOK_SPOT_I * (1 - 0.7 * boxGlow(window.__boxC ?? timeline.bookC)) * (1 + 0.8 * timeline.void)
   })
   return (
-    <group>
+    <group userData={{ keep: true }}>
       <primitive object={target} />
       <spotLight
         ref={spot}
@@ -834,10 +836,10 @@ function HallVolume() {
     h.origin[0] = INT.x
     h.origin[1] = INT.z
     h.sun.copy(SUN_POS)
-    h.sunE = HALL_SUN_E
+    h.sunE = HALL_SUN_E * (1 - HALL_DIM * timeline.void) * (1 - timeline.hallOut)
     h.haze = 0.013
     h.bookTop.set(0, OCULUS_Y, HALL.bookZ)
-    h.bookE = BOOK_E
+    h.bookE = BOOK_E * (1 + 0.9 * timeline.void)
     h.bookY = HALL.bookY
   })
   return null
@@ -846,8 +848,10 @@ function HallVolume() {
 // ---------------- the levitating Box of Secrets (SecretBox.jsx: its lid opens on scroll and the camera is sucked in; boxLife.js) ----------------
 function BookShrine({ m }) {
   return (
-    <group>
-      {/* low two-tier marble plinth with a gilt ring */}
+    <group userData={{ keep: true }}>
+      <PedestalGlow />
+      <RedBackdrop />
+      {/* low two-tier marble pedestal with a gilt ring, under the floating box */}
       <mesh position={[0, 0.04, HALL.bookZ]} material={m.green} castShadow receiveShadow>
         <cylinderGeometry args={[0.72, 0.76, 0.08, 64]} />
       </mesh>
@@ -1116,7 +1120,7 @@ function SubwayDoor({ m }) {
       <MB s={[2.5, 0.025, 0.12]} p={[0, 0.0405, zw + 0.3]} m={m.gold} cs={false} />
       {leaf(-1)}
       {leaf(1)}
-      <pointLight ref={spill} position={[0, 1.8, zw + 1.4]} color="#e8fff0" intensity={0} distance={11} decay={2} />
+      {USE_SUBWAY && <pointLight ref={spill} position={[0, 1.8, zw + 1.4]} color="#e8fff0" intensity={0} distance={11} decay={2} />}
       {/* the hall lights the door like anything else in it: a chandelier-high, warm accent from the room */}
       <spotLight position={[0, 6.2, zw + 3.6]} target={aim} angle={0.42} penumbra={1} color="#ffd9a6" intensity={70} distance={14} decay={2} />
       <primitive object={aim} position={[0, 1.9, zw + 0.3]} />
@@ -1124,10 +1128,186 @@ function SubwayDoor({ m }) {
   )
 }
 
+// Hold on the box (holdLife.js): every warm light in the hall (window sun, oculus, area lights, lamps) turns red together, with a slow
+// pulse. The lights are found by walking the hall group, so nothing has to register itself; green and cool lights are left alone.
+const RED = new THREE.Color('#ff2e14')
+const isKept = (o) => { for (let n = o; n; n = n.parent) if (n.userData && n.userData.keep) return true; return false }
+
+// The hall goes dark as you hold (hold.void follows the ring, 1 once it is full), like 0.University's hold: every light that is not the
+// box's own (the oculus ray, the pedestal glow) is scaled down to a few percent, so the hall is left as a faint red silhouette and
+// the box stands in its ray. Lights are scaled, never removed (that would recompile every material); restored when the hold lets go.
+const HALL_DIM = 0.93
+function HallDim({ root }) {
+  const st = useRef({ list: [], frame: 0, on: false })
+  useFrame(() => {
+    const d = timeline.void
+    const s = st.current
+    if (!root.current) return
+    if (d <= 0.0005 && !s.on) return
+    if (d > 0.0005 && (s.frame++ % 90 === 0 || !s.list.length)) {
+      s.list = []
+      root.current.traverse((o) => {
+        if (!o.isLight || isKept(o)) return
+        if (o.userData.dimI0 === undefined) o.userData.dimI0 = o.intensity
+        s.list.push(o)
+      })
+    }
+    s.on = d > 0.0005
+    const k = (1 - HALL_DIM * d) * (1 - timeline.hallOut)
+    for (const o of s.list) o.intensity = o.userData.dimI0 * k
+    if (!s.on) { for (const o of s.list) { o.intensity = o.userData.dimI0; o.userData.dimI0 = undefined } s.list = [] }
+  })
+  return null
+}
+
+// Once the silhouette has gone out to black (hallOut 1) the hall's meshes are hidden so the red space behind the box can show.
+// Restored when the visitor scrolls back out of the box scene.
+function HallVanish({ root }) {
+  const st = useRef({ gone: false, hid: [], f: 0 })
+  useFrame(() => {
+    const s = st.current
+    if (!root.current) return
+    if (timeline.hallOut >= 1) {
+      // hide everything and keep it hidden every frame (some parts toggle their own visibility), re-sweeping every 15 frames because
+      // parts of the hall that load lazily can mount after the first pass
+      if (!s.gone || s.f++ % 15 === 0) {
+        s.gone = true
+        const seen = new Set(s.hid)
+        root.current.traverse((o) => {
+          if (isKept(o)) return
+          if ((o.isMesh || o.isPoints || o.isLine) && !seen.has(o)) s.hid.push(o)
+        })
+      }
+      for (const o of s.hid) o.layers.set(1) // off the camera's layer: some parts toggle their own `visible` every frame, a layer they never touch
+    } else if (timeline.hallOut <= 0 && s.gone) {
+      s.gone = false
+      for (const o of s.hid) o.layers.set(0)
+      s.hid = []
+    }
+  })
+  return null
+}
+
+// 0.University's second scene: a deep red space lit by RAYS that stream upward: long soft columns of light rising from below the frame,
+// each with its own width, speed and phase, in three layers (near and wide, mid, far and fine) so they slide past each other, with a
+// red glow behind the subject and a dark vignette. A full-screen quad at the far plane (screen space, so it always sits behind the box),
+// shown only once the hall is gone.
+const BD_VERT = /* glsl */ `varying vec2 vUv; void main(){ vUv = position.xy * 0.5 + 0.5; gl_Position = vec4(position.xy, 1.0, 1.0); }`
+const BD_FRAG = /* glsl */ `
+  varying vec2 vUv; uniform float uA; uniform float uT; uniform float uAsp; uniform float uZoom;
+  float h(float n){ return fract(sin(n * 127.1 + 31.7) * 43758.5453); }
+  // one layer of rays: cells across x (n of them per screen width), each ray has its own width, strength and a pulse train that travels up
+  float rays(vec2 q, float n, float speed, float len, float seed){
+    float x = q.x * n;
+    float id = floor(x);
+    float fx = fract(x) - 0.5;
+    float on = step(0.38, h(id + seed));                       // not every cell has a ray
+    float w = 0.12 + 0.3 * h(id * 1.7 + seed + 3.0);           // ray half-width inside its cell
+    float prof = smoothstep(w, 0.0, abs(fx + (h(id + seed + 9.0) - 0.5) * 0.3));
+    prof *= prof;
+    float ph = h(id + seed + 5.0) * 6.2831;
+    float sp = speed * (0.7 + 0.6 * h(id + seed + 7.0));
+    // light pulses climb the ray: a long soft wave in y that moves up with time (the ray is dim between pulses, never fully dark)
+    float wave = 0.5 + 0.5 * sin(6.2831 * (q.y / len - uT * sp) + ph);
+    wave = 0.25 + 0.75 * pow(wave, 2.2);
+    return on * prof * wave * (0.55 + 0.45 * h(id + seed + 11.0));
+  }
+  void main(){
+    vec2 uz = (vUv - 0.5) / uZoom + 0.5;
+    vec2 p = (uz - vec2(0.5, 0.45)) * vec2(uAsp, 1.0);
+    float r = length(p);
+    float glow = exp(-pow(r / 0.5, 2.0));
+    float wide = exp(-pow(r / 1.1, 2.0));
+    vec2 q = vec2(uz.x * uAsp, uz.y);
+    float s = 0.0;
+    s += rays(q, 5.0, 0.055, 1.4, 1.0) * 1.0;                  // near, wide, slow
+    s += rays(q + vec2(0.17, 0.0), 11.0, 0.085, 1.1, 7.0) * 0.8;
+    s += rays(q + vec2(0.41, 0.0), 24.0, 0.13, 0.8, 19.0) * 0.55; // far, fine, quicker
+    // the rays are brightest low down (their source is below the frame) and thin out towards the top
+    float up = mix(1.25, 0.25, smoothstep(0.0, 1.0, uz.y));
+    vec3 col = vec3(0.09, 0.0, 0.0) * (0.3 + 0.7 * wide);
+    col += vec3(0.95, 0.0, 0.004) * glow * 0.55;
+    col += vec3(1.0, 0.03, 0.02) * s * up * (0.25 + 0.75 * wide) * 1.25;
+    col *= 1.0 - 0.96 * smoothstep(0.25, 1.05, r); // dark to the edges: the light lives around the box
+    gl_FragColor = vec4(col * uA * 0.042, 1.0);
+  }`
+function RedBackdrop() {
+  const mesh = useRef()
+  const mat = useMemo(() => new THREE.ShaderMaterial({
+    vertexShader: BD_VERT, fragmentShader: BD_FRAG, depthWrite: false, depthTest: true, toneMapped: false,
+    uniforms: { uA: { value: 0 }, uT: { value: 0 }, uAsp: { value: 1.6 }, uZoom: { value: 1 } },
+  }), [])
+  useFrame(({ clock, size }) => {
+    const on = timeline.bd > 0.001
+    if (mesh.current) mesh.current.visible = on
+    if (!on) return
+    mat.uniforms.uA.value = timeline.bd
+    mat.uniforms.uT.value = clock.elapsedTime
+    mat.uniforms.uAsp.value = size.width / size.height
+    const zz = Math.min(1, hold.ts / 1.6)
+    mat.uniforms.uZoom.value = 1 + 0.08 * (1 - zz * (2 - zz)) // 0.University: the new scene settles from a slight zoom as it comes up
+  })
+  return (
+    <mesh ref={mesh} material={mat} frustumCulled={false} renderOrder={-100} visible={false}>
+      <planeGeometry args={[2, 2]} />
+    </mesh>
+  )
+}
+
+// A faint under-light that keeps the pedestal visible (the box shades it from the ray above): warm at rest, red with the hold, and
+// stronger as the hall is drawn away.
+const _pgW = new THREE.Color('#ffd6a0')
+const _pgR = new THREE.Color('#ff3a1c')
+function PedestalGlow() {
+  const l = useRef()
+  useFrame(() => {
+    if (!l.current) return
+    l.current.intensity = BOOK_E * 0.22 * 1.3 * (0.55 + 0.9 * timeline.void)
+    l.current.color.copy(_pgW).lerp(_pgR, Math.min(1, timeline.red * 1.15))
+  })
+  return <pointLight ref={l} position={[0.2, 0.42, HALL.bookZ + 1.0]} color="#ffd6a0" intensity={0} distance={3} decay={2} />
+}
+
+function RedLights({ root }) {
+  const st = useRef({ list: [], frame: 0, on: false })
+  useFrame(() => {
+    const r = timeline.red
+    const s = st.current
+    if (r <= 0 && !s.on) return
+    if (!root.current) return
+    if (r > 0 && s.frame++ % 90 === 0) {
+      s.list = []
+      root.current.traverse((o) => {
+        if (!o.isLight) return
+        if (!o.userData.c0) o.userData.c0 = o.color.clone()
+        const c = o.userData.c0
+        if (c.r >= c.g && c.g >= c.b * 0.95 && c.r > 0.4 && !isKept(o)) s.list.push(o)
+      })
+    }
+    const cc = 0
+    const dim = 0.06 + 0.94 * (1 - Math.min(1, Math.max(0, (cc - 0.05) / 0.5)))
+    for (const o of s.list) {
+      if (o.userData.keep) continue
+      o.color.copy(o.userData.c0).lerp(RED, Math.min(1, r * 1.15)) // the slow pulse lives in the grade (uRed)
+      if (cc > 0) {
+        if (o.userData.i0 === undefined) o.userData.i0 = o.intensity
+        o.intensity = o.userData.i0 * dim // the lamps, windows and chandeliers go out with the walls that held them
+      }
+    }
+    s.on = r > 0
+    if (r <= 0) { for (const o of s.list) { o.color.copy(o.userData.c0); if (o.userData.i0 !== undefined) o.intensity = o.userData.i0 }; s.list = [] }
+  })
+  return null
+}
+
 export default function Interior() {
   const m = useHallMaterials()
+  const root = useRef()
   return (
-    <group position={[INT.x, 0, INT.z]} rotation={[0, -Math.PI / 2, 0]}>
+    <group ref={root} position={[INT.x, 0, INT.z]} rotation={[0, -Math.PI / 2, 0]}>
+      <RedLights root={root} />
+      <HallDim root={root} />
+      <HallVanish root={root} />
       <Floor m={m} />
       <Walls m={m} />
       <Colonnades m={m} />
@@ -1143,7 +1323,8 @@ export default function Interior() {
       <HallVolume />
       <BookShrine m={m} />
       <SubwayDoor m={m} />
-      <Stairwell m={m} />
+      {/* the stairwell behind the subway doors is only reached on the subway route; its four lamps cost every pixel of the hall */}
+      {USE_SUBWAY && <Stairwell m={m} />}
     </group>
   )
 }

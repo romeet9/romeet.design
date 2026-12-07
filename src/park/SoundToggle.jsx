@@ -4,7 +4,6 @@ import './sound.css'
 // The small sound button (bottom right). Audio can only start after a gesture, so until then it invites a tap.
 export default function SoundToggle() {
   const { muted, running } = useSound()
-  const label = muted ? 'Sound off' : running ? 'Sound on' : 'Tap for sound'
   return (
     <button type="button" className={'park-sound' + (!muted && !running ? ' is-waiting' : '')} onClick={() => sfx.toggle()} aria-label={muted ? 'Turn sound on' : running ? 'Turn sound off' : 'Start sound'} aria-pressed={!muted && running}>
       <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
@@ -16,7 +15,6 @@ export default function SoundToggle() {
           </>
         )}
       </svg>
-      <span>{label}</span>
     </button>
   )
 }

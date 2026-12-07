@@ -7,6 +7,7 @@ import { HALL, hallToWorld } from './InteriorCinematicV2'
 import { timeline } from './timeline'
 import { HALL_EXPOSURE, STATION_EXPOSURE, VORTEX_EXPOSURE, ISLAND_EXPOSURE } from './cinema'
 
+import { hold, updateHold, quake } from './holdLife'
 import { BOX_PX, BOX_S, BOX_TOP, BOX_FLOOR, boxSwell } from './boxLife'
 import { VORTEX, vortexPose, warpV, VORTEX_PX } from './vortexPath'
 import { islandPose, ISLAND_PX, view as islandView } from './islandPath'
@@ -48,12 +49,10 @@ export const BEAT = {
   SUB_END: 1.58, //         then the camera moves bay to bay along the wall, one full board at a time (read)
   VORTEX_END: 1.16, //      the whirlpool after the box (BOOK_OPEN_START .. here); the subway beats above are parked (USE_SUBWAY)
 }
-// The story now ends in the whirlpool after the Box of Secrets. The subway chapter is intact but not reachable.
-export const USE_SUBWAY = false
-// After the box: the sky island (a desk and a notebook whose pages a hand turns) instead of the whirlpool (Vortex.jsx, kept).
-export const USE_ISLAND = true
+import { USE_SUBWAY, USE_ISLAND, STOP_AT_BOX } from './storyFlags'
+export { USE_SUBWAY, USE_ISLAND, STOP_AT_BOX } // (re-exported: other files import them from here)
 const WORLD_EXPOSURE = USE_ISLAND ? ISLAND_EXPOSURE : VORTEX_EXPOSURE
-const END_P = USE_SUBWAY ? BEAT.SUB_END : BEAT.VORTEX_END
+const END_P = STOP_AT_BOX ? BEAT.HALL_END : USE_SUBWAY ? BEAT.SUB_END : BEAT.VORTEX_END
 const LOOK_START = BEAT.FLASH_OUT_END - 0.025 // the head starts turning around the hall here
 // Minimum real time (s) each beat may take, however fast you scroll: caps the walk at a calm stroll.
 const WALK_SPEED = 7 // m/s peak (fast scrolling glides; the gait fades out above a stroll, see gaitFade)
@@ -463,7 +462,7 @@ const AT_PARAM = import.meta.env.DEV && new URLSearchParams(location.search).has
 const OUTDOOR_SCREENS = 1.6
 const PX_PER_M = 100 / (2 * STEP)
 const WALK_K = 1 / (1 - RAMP)
-const POST = [
+const POST_ALL = [
   // [beat end, scroll px for the stretch that ends there]
   [BEAT.CLIMB_END, Math.round((CLIMB_TO - END.x) * PX_PER_M * WALK_K)], //       up the steps (~8.8 m)
   [BEAT.ENTER_END, Math.round(Math.max(400, (ENTER_TO - CLIMB_TO) * PX_PER_M))], // doors open, into the light
@@ -484,6 +483,7 @@ const POST = [
       ]
     : [[BEAT.VORTEX_END, USE_ISLAND ? ISLAND_PX : VORTEX_PX]]), //                                                        the burning note and the whirlpool
 ]
+const POST = POST_ALL.filter(([p1]) => !STOP_AT_BOX || p1 <= BEAT.HALL_END + 1e-9) // the page ends where the box begins
 export const POST_PX = POST.reduce((a, [, px]) => a + px, 0)
 // page height for the spacer: the viewport + the outdoor screens + the metre-based stretch
 export const SCROLL_HEIGHT = `calc(${(OUTDOOR_SCREENS + 1) * 100}vh + ${POST_PX}px)`
@@ -521,6 +521,7 @@ function scrollYFor(p) {
   return y
 }
 
+const QK = { x: 0, y: 0, z: 0, yaw: 0, pitch: 0, roll: 0 }
 export default function CameraRig({ dof }) {
   const { camera, size } = useThree()
   const st = useRef(null)
@@ -574,11 +575,18 @@ export default function CameraRig({ dof }) {
     const moving = sstep(BEAT.DOWN_END, BEAT.DOWN_END + 0.02, s.p) * (1 - sstep(BEAT.HALL_END - 0.01, BEAT.HALL_END + 0.01, s.p))
     const breath = pinned != null ? 0 : Math.sin(t * 1.3) * (1 - moving) * (s.p < BEAT.HOLD_END ? 1 : 0.6) // no idle sway in pinned (pre-render) frames
 
-    camera.position.set(pose.x, pose.y + breath * 0.004, pose.z)
+    // hold on the box: the hall shakes (holdLife.js)
+    updateHold(Math.min(dt, 0.1), STOP_AT_BOX && s.p >= BEAT.HALL_END - 0.004)
+    timeline.red = hold.r
+    timeline.void = hold.void
+    timeline.hallOut = hold.hallOut
+    timeline.bd = hold.bd
+    const qk = hold.shake > 0.0005 ? quake(clock.elapsedTime, hold.shake * 0.55, QK) : null
+    camera.position.set(pose.x + (qk ? qk.x : 0), pose.y + breath * 0.004 + (qk ? qk.y : 0), pose.z + (qk ? qk.z : 0))
     // the view is fixed to the story: the cursor does not move the camera (so live matches the pre-rendered film)
-    camera.rotation.y = pose.yaw * DEG
-    camera.rotation.x = pose.pitch * DEG + breath * 0.0012
-    camera.rotation.z = pose.roll * DEG
+    camera.rotation.y = (pose.yaw + (qk ? qk.yaw : 0)) * DEG
+    camera.rotation.x = (pose.pitch + (qk ? qk.pitch : 0)) * DEG + breath * 0.0012
+    camera.rotation.z = (pose.roll + (qk ? qk.roll : 0)) * DEG
     if (Math.abs(camera.fov - fov) > 0.01) {
       camera.fov = fov
       camera.updateProjectionMatrix()

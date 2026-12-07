@@ -95,6 +95,13 @@ export const sfx = {
   smudgeOut() {
     if (engine && state.running) engine.smudgeOut()
   },
+  // the hold on the box: a key touches / slides / seats / turns (stage 0..3), and the glass breaks
+  key(stage, level = 1) {
+    if (engine && state.running) engine.keySound(stage, level)
+  },
+  glass() {
+    if (engine && state.running) engine.glassSound()
+  },
 }
 
 export function useSound() {

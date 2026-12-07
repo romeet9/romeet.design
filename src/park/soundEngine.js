@@ -437,6 +437,107 @@ export function createEngine(ctx, { beats, dest = ctx.destination } = {}) {
       band(1500, 5200, 1.1, level * 0.14) // a little air on top, same sweep
     },
 
+    // a key going into the box (stage 0..3): 0 the key touches the lock, 1 it slides home, 2 it seats with a clunk, 3 the lock turns and
+    // catches (a double click). All short metal: modal rings on a noise tick, a low thump for the weight of the box.
+    key(t, stage, level = 1) {
+      const to = buses.marble.input
+      const tick = (tt, f, q, vol, dur) => {
+        const src = noiseOnce(tt, dur + 0.02)
+        const bp = biquad('bandpass', f, q)
+        const g = ctx.createGain()
+        burst(g.gain, tt, vol * level, 0.0015, dur)
+        src.connect(bp); bp.connect(g); g.connect(to)
+      }
+      const ring = (tt, f, vol, decay) => {
+        ;[[1, 1], [2.32, 0.4], [3.87, 0.18]].forEach(([r, a]) => {
+          const o = ctx.createOscillator()
+          o.frequency.value = f * r * rand(0.995, 1.005)
+          const g = ctx.createGain()
+          burst(g.gain, tt, vol * a * level, 0.0015, decay / r)
+          o.connect(g); g.connect(to)
+          o.start(tt); o.stop(tt + decay / r + 0.08)
+        })
+      }
+      if (stage === 0) { // a tiny scrape of metal on metal as the tip finds the hole
+        const src = noiseOnce(t, 0.22)
+        const bp = biquad('bandpass', 2600, 2.2)
+        bp.frequency.setValueAtTime(2200, t)
+        bp.frequency.exponentialRampToValueAtTime(3600, t + 0.2)
+        const g = ctx.createGain()
+        g.gain.setValueAtTime(0, 0)
+        g.gain.setValueAtTime(0.0001, t)
+        g.gain.linearRampToValueAtTime(0.05 * level, t + 0.06)
+        g.gain.exponentialRampToValueAtTime(0.0001, t + 0.22)
+        src.connect(bp); bp.connect(g); g.connect(to)
+        tick(t, 5200, 3, 0.05, 0.02)
+      } else if (stage === 1) { // sliding home: a longer, lower scrape that stops dead
+        const src = noiseOnce(t, 0.2)
+        const bp = biquad('bandpass', 1500, 1.6)
+        bp.frequency.setValueAtTime(900, t)
+        bp.frequency.exponentialRampToValueAtTime(2300, t + 0.18)
+        const g = ctx.createGain()
+        g.gain.setValueAtTime(0, 0)
+        g.gain.setValueAtTime(0.0001, t)
+        g.gain.linearRampToValueAtTime(0.07 * level, t + 0.14)
+        g.gain.exponentialRampToValueAtTime(0.0001, t + 0.2)
+        src.connect(bp); bp.connect(g); g.connect(to)
+      } else if (stage === 2) { // seated: the thump of the key hitting its stop, with the box ringing a little
+        const o = ctx.createOscillator()
+        o.frequency.setValueAtTime(130, t)
+        o.frequency.exponentialRampToValueAtTime(52, t + 0.2)
+        const g = ctx.createGain()
+        burst(g.gain, t, 0.5 * level, 0.004, 0.26)
+        o.connect(g); g.connect(to)
+        o.start(t); o.stop(t + 0.32)
+        tick(t, 3400, 1.4, 0.16, 0.05)
+        ring(t, 1180, 0.05, 0.5)
+        ring(t + 0.004, 1930, 0.03, 0.35)
+      } else { // the turn: tk-tak, the pins falling and the bolt catching
+        tick(t, 4200, 2, 0.2, 0.03)
+        ring(t, 2400, 0.045, 0.22)
+        tick(t + 0.045, 3000, 1.6, 0.22, 0.04)
+        ring(t + 0.045, 1700, 0.05, 0.3)
+        const o = ctx.createOscillator()
+        o.frequency.setValueAtTime(95, t + 0.045)
+        o.frequency.exponentialRampToValueAtTime(60, t + 0.2)
+        const g = ctx.createGain()
+        burst(g.gain, t + 0.045, 0.3 * level, 0.004, 0.18)
+        o.connect(g); g.connect(to)
+        o.start(t + 0.045); o.stop(t + 0.3)
+      }
+    },
+
+    // the glass: a hard crack and a deep thump as the pane gives, a rush of air as the shards fly past, then glass tinkling
+    // (inharmonic bells, bright and short, panned around), most of it in the first second
+    glass(t) {
+      const crack = noiseOnce(t, 0.5)
+      const hp = biquad('highpass', 1800, 0.6)
+      const g = ctx.createGain()
+      burst(g.gain, t, 0.55, 0.002, 0.28)
+      crack.connect(hp); hp.connect(g); g.connect(buses.marble.input)
+      const body = ctx.createOscillator()
+      body.frequency.setValueAtTime(95, t)
+      body.frequency.exponentialRampToValueAtTime(34, t + 0.5)
+      const bg = ctx.createGain()
+      burst(bg.gain, t, 0.6, 0.006, 0.55)
+      body.connect(bg); bg.connect(buses.glow.input)
+      body.start(t); body.stop(t + 0.7)
+      const air = noiseOnce(t + 0.05, 1.4)
+      const abp = biquad('bandpass', 700, 0.7)
+      abp.frequency.setValueAtTime(500, t + 0.05)
+      abp.frequency.exponentialRampToValueAtTime(3400, t + 1.1)
+      const ag = ctx.createGain()
+      burst(ag.gain, t + 0.05, 0.16, 0.25, 1.0)
+      air.connect(abp); abp.connect(ag); ag.connect(buses.smudge.input)
+      for (let i = 0; i < 46; i++) {
+        const tt = t + 0.01 + Math.pow(Math.random(), 1.7) * 2.1
+        const f = rand(2300, 9500)
+        const p = pan(rand(-0.9, 0.9))
+        p.connect(buses.marble.input)
+        prims.bell(tt, f, rand(0.012, 0.04), rand(0.12, 0.5), p)
+      }
+    },
+
     // the world swap at peak white: a low swell hit with a falling airy sweep and a soft bell
     boom(t) {
       const o = ctx.createOscillator()
@@ -641,6 +742,8 @@ export function createEngine(ctx, { beats, dest = ctx.destination } = {}) {
     update,
     smudgeIn,
     smudgeOut,
+    keySound: (stage, level = 1) => prims.key(ctx.currentTime + 0.01, stage, level),
+    glassSound: () => prims.glass(ctx.currentTime + 0.01),
     prims,
     setMaster: (v, tc = 0.15) => out.gain.setTargetAtTime(v, ctx.currentTime, tc),
     reset: () => {

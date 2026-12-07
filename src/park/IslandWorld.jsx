@@ -381,7 +381,7 @@ export default function IslandWorld({ cfg }) {
         ref={light}
         position={pos}
         target={target}
-        color="#fff0da"
+        color="#ffdfb0"
         intensity={SUN_E * 0.95}
         castShadow
         shadow-mapSize={[size, size]}
@@ -395,7 +395,7 @@ export default function IslandWorld({ cfg }) {
         shadow-normalBias={0.002}
         shadow-radius={2.2}
       />
-      <hemisphereLight args={['#bcd3f4', '#f1eee6', 1.5]} />
+      <hemisphereLight args={['#d9cdb6', '#b09a78', 1.7]} />
       <Rock cfg={cfg} />
       <IslandFoliage cfg={cfg} />
       <Furniture cfg={cfg} />

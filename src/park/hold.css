@@ -1,0 +1,34 @@
+/* The hold prompt: "Hold space" at the bottom centre. Opacity and the colour variable --c (warm white -> red with the hold) are
+   set per frame by HoldRing.jsx. Google Sans Flex, like every other piece of text on the page. */
+.hold-text {
+  position: fixed;
+  left: 50%;
+  bottom: clamp(28px, 6vh, 56px);
+  transform: translateX(-50%);
+  z-index: 30;
+  opacity: 0;
+  pointer-events: none;
+  user-select: none;
+  -webkit-user-select: none;
+  white-space: nowrap;
+  font-family: 'Google Sans Flex', sans-serif;
+  font-size: 15px;
+  font-weight: 400;
+  line-height: 1;
+  letter-spacing: 0.01em;
+  color: rgb(var(--c, 255, 238, 214));
+  text-shadow: 0 0 18px rgba(var(--c, 255, 238, 214), 0.45);
+  transition: font-weight 0.2s ease;
+}
+.hold-text.down { font-weight: 500; }
+.hold-hit {
+  position: fixed;
+  left: 0;
+  top: 0;
+  z-index: 29;
+  border-radius: 50%;
+  cursor: pointer;
+  touch-action: none;
+  pointer-events: none;
+}
+
